@@ -108,6 +108,19 @@ int popcount16(uint16_t m) {
     return c;
 }
 
+void check_dynamics_goal(WidgetContext& ctx) {
+    if (ctx.state.goal_met) return;
+    int skills = 0;
+    if (ctx.state.dyn_soft_hit && ctx.state.dyn_loud_hit) skills++;
+    if (ctx.state.dyn_choked_hat) skills++;
+    if (ctx.state.dyn_used_repeat) skills++;
+    if (skills >= 2) {
+        ctx.state.goal_met = true;
+        ctx.studio.mark_current_lesson_completed();
+        ctx.studio.show_toast("Pro groove dynamics unlocked! Press B3 >", 1.8f);
+    }
+}
+
 } // namespace
 
 void PadLabWidget::on_enter(WidgetContext& ctx) {
@@ -141,6 +154,12 @@ void PadLabWidget::on_enter(WidgetContext& ctx) {
         ctx.studio.apply_ascii_lane(0, "x.......x.x.....");
         ctx.studio.apply_ascii_lane(1, "....x.......x...");
         ctx.studio.apply_ascii_lane(2, "x.o.x.o.x.o.x.o.");
+    } else if (sub == PadLabSub::DynamicsRolls) {
+        ctx.studio.clear_active_sequence();
+        ctx.studio.apply_ascii_lane(0, "x.......x.x.....");
+        ctx.studio.apply_ascii_lane(1, "....x.......x...");
+        ctx.studio.set_note_repeat(false);
+        ctx.state.preview_step = -1;
     }
 }
 
@@ -237,6 +256,28 @@ void PadLabWidget::on_pad(WidgetContext& ctx, int pad, uint8_t velocity, bool pr
         return;
     }
 
+    if (sub == PadLabSub::DynamicsRolls) {
+        if (pad >= 4) {
+            ctx.studio.show_toast("Use Pads 1-4 (Kick, Snare, Cl Hat, Op Hat)", 1.2f);
+            return;
+        }
+        int slot = ctx.lesson.lab_pads[pad];
+        ctx.studio.trigger_slot_direct(slot, velocity, pad);
+        ctx.state.last_lab_pad = pad;
+        ctx.state.last_vel_hit = velocity;
+        ctx.state.tapped_mask |= static_cast<uint16_t>(1u << pad);
+        if (velocity <= 72) ctx.state.dyn_soft_hit = true;
+        if (velocity >= 96) ctx.state.dyn_loud_hit = true;
+        if (ctx.state.preview_step == 3 && pad == 2) {
+            ctx.state.dyn_choked_hat = true;
+            ctx.studio.show_toast("Clean Hat Choke! (P3 silenced P4)", 1.3f);
+        }
+        ctx.state.preview_step = pad;
+        if (ctx.studio.note_repeat_on()) ctx.state.dyn_used_repeat = true;
+        check_dynamics_goal(ctx);
+        return;
+    }
+
     int count = clampi(ctx.lesson.lab_pad_count, 1, 4);
     if (pad >= count) {
         ctx.studio.show_toast("Use the 4 glowing pads on the bottom row", 1.3f);
@@ -328,6 +369,32 @@ void PadLabWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) {
         return;
     }
 
+    if (sub == PadLabSub::DynamicsRolls) {
+        if (btn == Button::NoteRepeat) {
+            bool nxt = !ctx.studio.note_repeat_on();
+            ctx.studio.set_note_repeat(nxt);
+            ctx.studio.show_toast(nxt ? "NOTE REPEAT ON! Hold Pad 3 (Wheel=Rate)" : "NOTE REPEAT OFF", 1.4f);
+        } else if (btn == Button::B2) {
+            if (!ctx.studio.note_repeat_on()) {
+                ctx.studio.set_note_repeat(true);
+                static const char* kDivs[3] = {"1/8", "1/16", "1/32"};
+                char msg[44];
+                snprintf(msg, sizeof(msg), "NOTE REPEAT ON: %s (Hold Pad 3!)", kDivs[ctx.studio.note_repeat_div() % 3]);
+                ctx.studio.show_toast(msg, 1.5f);
+            } else {
+                ctx.studio.cycle_note_repeat_div(1);
+            }
+        } else if (btn == Button::Minus || btn == Button::Plus) {
+            ctx.studio.cycle_note_repeat_div(btn == Button::Plus ? 1 : -1);
+        } else if (btn == Button::Play) {
+            ctx.studio.set_playing(!ctx.studio.is_playing(), false);
+        } else if (btn == Button::Stop) {
+            ctx.studio.set_playing(false);
+            ctx.studio.dsp().stop_all_voices();
+        }
+        return;
+    }
+
     // LiveRecBridge (1.7)
     if (btn == Button::B2) {
         ctx.studio.clear_active_sequence();
@@ -392,14 +459,20 @@ void PadLabWidget::on_encoder(WidgetContext& ctx, int delta) {
         ctx.state.chop_count = (ctx.state.chop_count == 4) ? 8 : 4;
         ctx.state.active_chop = clampi(ctx.state.active_chop, 0, ctx.state.chop_count - 1);
         ctx.studio.show_toast(ctx.state.chop_count == 8 ? "8 Chops (Pads 1-8)" : "4 Chops (Pads 1-4)", 1.2f);
+    } else if (sub == PadLabSub::DynamicsRolls) {
+        ctx.studio.cycle_note_repeat_div(dir);
     } else {
         ctx.studio.step_edit_cursor(dir);
     }
 }
 
 void PadLabWidget::on_tick(WidgetContext& ctx, float dt) {
-    if (!ctx.state.preview_playing) return;
     const PadLabSub sub = ctx.lesson.pad_lab_sub;
+    if (sub == PadLabSub::DynamicsRolls) {
+        check_dynamics_goal(ctx);
+        return;
+    }
+    if (!ctx.state.preview_playing) return;
 
     if (sub == PadLabSub::MeetSounds) {
         float step_dur = 60.0f / (ctx.lesson.default_bpm * 2.0f);
@@ -607,6 +680,65 @@ void PadLabWidget::render_body(const WidgetContext& ctx, Canvas& c, const Palett
         return;
     }
 
+    if (sub == PadLabSub::DynamicsRolls) {
+        int y = body.y + 4;
+        c.fill(8, y, 304, 84, p.card);
+        c.rect(8, y, 304, 84, p.border);
+        c.text(kFont11B, 14, y + 4, "Dynamics & Note Repeat", p.accent);
+
+        static const char* kNrLbl[3] = {"NR 1/8", "NR 1/16", "NR 1/32"};
+        bool nr_on = s.note_repeat_on();
+        c.pill(kFont10, 228, y + 3, 78, 15, nr_on ? p.green : p.inset,
+               nr_on ? p.green : p.border, nr_on ? kNrLbl[s.note_repeat_div() % 3] : "NR OFF",
+               nr_on ? p.accent_ink : p.ink_dim);
+
+        int vx = 14, vy = y + 24, vw = 292, vh = 20;
+        c.fill(vx, vy, vw, vh, p.inset);
+        int soft_x = vx + (72 * vw) / 127;
+        int loud_x = vx + (96 * vw) / 127;
+        c.fill_alpha(vx + 1, vy + 1, soft_x - vx, vh - 2, p.sky, 38);
+        c.fill_alpha(loud_x, vy + 1, vx + vw - loud_x - 1, vh - 2, p.accent, 38);
+        c.rect(vx, vy, vw, vh, p.border);
+        if (ctx.state.last_vel_hit > 0) {
+            int fw = clampi((ctx.state.last_vel_hit * (vw - 2)) / 127, 2, vw - 2);
+            uint32_t vc = (ctx.state.last_vel_hit <= 72) ? p.sky
+                        : (ctx.state.last_vel_hit >= 96 ? p.accent : p.amber);
+            c.fill(vx + 1, vy + 2, fw, vh - 4, vc);
+        }
+        char vstr[28];
+        if (ctx.state.last_vel_hit == 0) str_copy(vstr, sizeof(vstr), "Tap P2 Soft & Hard");
+        else snprintf(vstr, sizeof(vstr), "Vel %u (%s)", ctx.state.last_vel_hit,
+                      ctx.state.last_vel_hit <= 72 ? "Ghost" : (ctx.state.last_vel_hit >= 96 ? "Accent" : "Mid"));
+        c.text_center(kFont10, vx + vw / 2, vy + 4, vstr, p.ink);
+
+        bool s_vel = ctx.state.dyn_soft_hit && ctx.state.dyn_loud_hit;
+        bool s_chk = ctx.state.dyn_choked_hat;
+        bool s_nr = ctx.state.dyn_used_repeat;
+        c.pill(kFont10, 14,  y + 53, 94, 22, s_vel ? p.green : p.inset, s_vel ? p.green : p.border,
+               s_vel ? "Ghost+Hard OK" : "Soft + Hard", s_vel ? p.accent_ink : p.ink_dim);
+        c.pill(kFont10, 113, y + 53, 94, 22, s_chk ? p.green : p.inset, s_chk ? p.green : p.border,
+               s_chk ? "Hat Choke OK" : "Choke P4->P3", s_chk ? p.accent_ink : p.ink_dim);
+        c.pill(kFont10, 212, y + 53, 94, 22, s_nr  ? p.green : p.inset, s_nr  ? p.green : p.border,
+               s_nr  ? "Roll Repeat OK" : "Note Repeat", s_nr  ? p.accent_ink : p.ink_dim);
+
+        int py = y + 90;
+        static const char* kRoleSub[4] = {"Pulse", "Ghost/Hit", "Chokes P4", "Open Ring"};
+        static const char* kRoleNm[4] = {"Kick", "Snare", "Cl Hat", "Open Hat"};
+        for (int i = 0; i < 4; ++i) {
+            int px = 8 + i * 77;
+            uint32_t col = role_col(p, i);
+            bool fl = s.pad_flash(i) > 0.1f;
+            c.fill(px, py, 73, 56, fl ? col : p.card);
+            c.rect(px, py, 73, 56, col);
+            char pnum[10];
+            snprintf(pnum, sizeof(pnum), "Pad %d", i + 1);
+            c.text_center(kFont10, px + 36, py + 5, pnum, fl ? p.accent_ink : col);
+            c.text_center(kFont11B, px + 36, py + 20, kRoleNm[i], fl ? p.accent_ink : p.ink);
+            c.text_center(kFont10, px + 36, py + 39, kRoleSub[i], fl ? p.accent_ink : p.ink_dim);
+        }
+        return;
+    }
+
     if (sub == PadLabSub::MeetSounds) {
         int cy = body.y + 4;
         int ch = 78;
@@ -798,6 +930,12 @@ void PadLabWidget::get_button_leds(const WidgetContext& ctx, uint8_t out_btn[sta
     if (sub == PadLabSub::ScalePads || sub == PadLabSub::ChopFlip) {
         out_btn[static_cast<int>(Button::Play)] = ctx.studio.is_playing() ? 255 : 65;
         out_btn[static_cast<int>(Button::Stop)] = ctx.studio.is_playing() ? 130 : 30;
+        return;
+    }
+    if (sub == PadLabSub::DynamicsRolls) {
+        out_btn[static_cast<int>(Button::Play)] = ctx.studio.is_playing() ? 255 : 65;
+        out_btn[static_cast<int>(Button::Stop)] = ctx.studio.is_playing() ? 130 : 30;
+        out_btn[static_cast<int>(Button::NoteRepeat)] = ctx.studio.note_repeat_on() ? 255 : (blink ? 110 : 50);
         return;
     }
 

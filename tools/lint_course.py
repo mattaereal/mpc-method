@@ -77,13 +77,13 @@ def lint_course_json(cdir: Path) -> int:
             errors += 1
 
     units = data.get("units", [])
-    if not (1 <= len(units) <= 6):
-        print(f"[FAIL] {cdir.name}/course.json: units count {len(units)} out of range 1..6")
+    if not (1 <= len(units) <= 7):
+        print(f"[FAIL] {cdir.name}/course.json: units count {len(units)} out of range 1..7")
         errors += 1
 
     lessons = data.get("lessons", [])
-    if not (1 <= len(lessons) <= 24):
-        print(f"[FAIL] {cdir.name}/course.json: lessons count {len(lessons)} out of range 1..24")
+    if not (1 <= len(lessons) <= 28):
+        print(f"[FAIL] {cdir.name}/course.json: lessons count {len(lessons)} out of range 1..28")
         errors += 1
 
     for idx, lv in enumerate(lessons):

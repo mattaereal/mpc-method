@@ -18,6 +18,7 @@ ZIG_CXX = [str(ZIG_PY), "-m", "ziglang", "c++"] if ZIG_PY.exists() else ["zig", 
 CORE_SRCS = [
     ROOT / "src/core/json_mini.cpp",
     ROOT / "src/core/sample_store.cpp",
+    ROOT / "src/core/sd_browser.cpp",
     ROOT / "src/core/dsp.cpp",
     ROOT / "src/core/curriculum.cpp",
     ROOT / "src/core/evaluator.cpp",
@@ -122,7 +123,7 @@ def build_arm64():
 
 def package_release():
     generate_cover_rgb565()
-    zip_path = DIST_DIR / "MPC-Method-v0.3.0-mpc14.zip"
+    zip_path = DIST_DIR / "MPC-Method-v1.0.0-mpc14.zip"
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.write(DIST_DIR / "mpc-method", "firmware/mpc-method/autorun/mpc-method")
         zf.write(DEPLOY_DIR / "start.sh", "firmware/mpc-method/autorun/start.sh")

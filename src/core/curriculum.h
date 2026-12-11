@@ -31,7 +31,8 @@ bool save_project_file(const char* path, float bpm, float swing_pct, uint8_t qua
 bool load_project_file(const char* path, float& bpm, float& swing_pct, uint8_t& quant_strength,
                        SequenceData seqs[kNumSequences], PadParams pads[kNumPads]);
 
-// Universal 16-bit 44.1 kHz WAV export writer
+// Universal 16-bit 44.1 kHz WAV export writer & Akai/Melodee .xpm Drum Program writer
 bool write_wav_file_stereo(const char* path, const float* l, const float* r, uint32_t frames);
+bool write_xpm_program_file(const char* path, const char* prog_name, const PadParams pads[kNumPads]);
 
 } // namespace mm

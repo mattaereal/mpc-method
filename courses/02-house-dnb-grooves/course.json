@@ -1,0 +1,150 @@
+{
+  "id": "02-house-dnb-grooves",
+  "title": "House & Drum & Bass",
+  "author": "MPC Method Community",
+  "kit": [
+    { "slot": 0,  "name": "Kick",       "sample": "samples/kick_warm.wav",     "level": 0.96, "pan":  0.00, "mute_group": -1, "track": 0 },
+    { "slot": 1,  "name": "Snare",      "sample": "samples/snare_crack.wav",   "level": 0.92, "pan":  0.00, "mute_group": -1, "track": 0 },
+    { "slot": 2,  "name": "Closed Hat", "sample": "samples/hat_closed.wav",    "level": 0.78, "pan":  0.14, "mute_group":  1, "track": 0 },
+    { "slot": 3,  "name": "Rhodes",     "sample": "samples/rhodes_dm9.wav",    "level": 0.86, "pan":  0.00, "mute_group":  2, "track": 1 },
+    { "slot": 4,  "name": "808 Sub",    "sample": "samples/kick_808.wav",      "level": 0.92, "pan":  0.00, "mute_group":  3, "track": 2 },
+    { "slot": 5,  "name": "Clap",       "sample": "samples/clap_room.wav",     "level": 0.88, "pan":  0.06, "mute_group": -1, "track": 0 },
+    { "slot": 6,  "name": "Open Hat",   "sample": "samples/hat_open.wav",      "level": 0.76, "pan":  0.18, "mute_group":  1, "track": 0 },
+    { "slot": 7,  "name": "Rimshot",    "sample": "samples/rim_wood.wav",      "level": 0.80, "pan": -0.14, "mute_group": -1, "track": 3 },
+    { "slot": 8,  "name": "Low Tom",    "sample": "samples/tom_low.wav",       "level": 0.86, "pan": -0.22, "mute_group": -1, "track": 3 },
+    { "slot": 9,  "name": "Shaker",     "sample": "samples/shaker_soft.wav",   "level": 0.70, "pan": -0.20, "mute_group": -1, "track": 3 },
+    { "slot": 10, "name": "High Tom",   "sample": "samples/tom_high.wav",      "level": 0.82, "pan":  0.22, "mute_group": -1, "track": 3 },
+    { "slot": 11, "name": "Ride",       "sample": "samples/ride_jazz.wav",     "level": 0.74, "pan":  0.25, "mute_group": -1, "track": 3 },
+    { "slot": 12, "name": "Dm9",        "sample": "samples/rhodes_dm9.wav",    "level": 0.84, "pan":  0.00, "mute_group":  2, "track": 1 },
+    { "slot": 13, "name": "G13",        "sample": "samples/rhodes_g13.wav",    "level": 0.84, "pan":  0.00, "mute_group":  2, "track": 1 },
+    { "slot": 14, "name": "Cmaj9",      "sample": "samples/rhodes_cmaj9.wav",  "level": 0.84, "pan":  0.00, "mute_group":  2, "track": 1 },
+    { "slot": 15, "name": "A7alt",      "sample": "samples/rhodes_a7.wav",     "level": 0.84, "pan":  0.00, "mute_group":  2, "track": 1 },
+    { "slot": 16, "name": "Soul Bed",   "sample": "samples/bed_soul_90.wav",   "level": 0.72, "pan":  0.00, "mute_group":  4, "track": 1 },
+    { "slot": 17, "name": "Bass D",     "sample": "samples/bass_finger_d.wav", "level": 0.88, "pan":  0.00, "mute_group":  3, "track": 2 }
+  ],
+  "units": [
+    { "title": "1. Classic House", "subtitle": "Four-on-Floor, Offbeat Hats & Sweeps" },
+    { "title": "2. Drum & Bass",   "subtitle": "165 BPM Two-Step, Jungle Chops & Drops" },
+    { "title": "Club Playground",  "subtitle": "Full MPC 1.4 Club Workstation" }
+  ],
+  "lessons": [
+    {
+      "id": "hd-01-house-offbeat",
+      "unit": 0,
+      "code": "1.1",
+      "title": "House Offbeat Bounce",
+      "prompt": "Place Open Hats on the '&' column (Col 3) over the 124 BPM Kick!",
+      "why": "Classic Chicago and Deep House gets its hypnotic pump from two opposing beats: a steady Kick on beats 1, 2, 3, and 4, answered by a bright Open Hat on every offbeat '&' in between. Add Clap on beats 2 and 4 and test the 3 House groove presets with B2.",
+      "widget": "StepGrid",
+      "bpm": 124,
+      "subdivision": 8,
+      "initial_lane": 2,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop", "Minus", "Plus"], "softkeys": ["B1: Topics", "B2: House Kit", "B3: Next >"] },
+      "goal": { "kind": "PlaceSteps", "target_lane": 2, "min_hits": 4 },
+      "lanes": [
+        { "slot": 0, "color": 0, "name": "Kick",     "starter": "x...x...x...x..." },
+        { "slot": 5, "color": 1, "name": "Clap",     "starter": "....x.......x..." },
+        { "slot": 6, "color": 2, "name": "Open Hat", "starter": "................" }
+      ],
+      "presets": [
+        { "name": "Chicago 124", "bpm": 124, "patterns": ["x...x...x...x...", "....x.......x...", "..x...x...x...x."] },
+        { "name": "Deep Shaker", "bpm": 120, "patterns": ["x...x...x...x...", "....x.......x...", "o.x.o.x.o.x.o.x."] },
+        { "name": "Garage Skip", "bpm": 128, "patterns": ["x.....x.x.......", "....x.......x...", "..x...x...x...x."] }
+      ]
+    },
+    {
+      "id": "hd-02-house-filter-rise",
+      "unit": 0,
+      "code": "1.2",
+      "title": "House Filter Rise",
+      "prompt": "Sweep K1 Cutoff up slowly with K2 Reso for a classic club build!",
+      "why": "French House and Techno producers turn a single 2-bar Rhodes chord loop into an entire dancefloor journey by starting with K1 Cutoff muffled down low, adding K2 Resonance for a resonant vocal sweep, and opening K1 right into the drop.",
+      "widget": "SoundShaper",
+      "shaper_viz": "FilterCurve",
+      "bpm": 124,
+      "enable_synth_loop": true,
+      "init_p1": 0.24,
+      "init_p2": 0.44,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop"], "knobs": [{ "param": "MasterLpf", "label": "Cutoff" }, { "param": "MasterReso", "label": "Reso" }], "softkeys": ["B1: Topics", "B2: Sound", "B3: Next >"] },
+      "goal": { "kind": "MoveParam", "min_delta": 0.30 },
+      "shaper_presets": [
+        { "name": "Saw Stab",     "p1": 0.24, "p2": 0.44 },
+        { "name": "Acid Square",  "p1": 0.34, "p2": 0.62 },
+        { "name": "Rhodes Club",  "p1": 0.42, "p2": 0.28 }
+      ]
+    },
+    {
+      "id": "hd-03-dnb-two-step",
+      "unit": 1,
+      "code": "2.1",
+      "title": "DnB Two-Step (165)",
+      "prompt": "Feel 165 BPM! Move the 2nd Kick to the '&' of Beat 3 (Row 3, Col 3).",
+      "why": "Drum and Bass runs fast around 165 to 174 BPM, yet it grooves smoothly because the Snares stay anchored wide apart on beats 2 and 4 while the second Kick lands syncopated on the '&' of beat 3. That iconic 'Boom-Tss-Ka-Boom-Ka' pattern is the Two-Step break.",
+      "widget": "StepGrid",
+      "bpm": 165,
+      "subdivision": 16,
+      "initial_lane": 0,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop", "Minus", "Plus"], "softkeys": ["B1: Topics", "B2: Break", "B3: Next >"] },
+      "goal": { "kind": "PlaceSteps", "target_lane": 0, "min_hits": 2 },
+      "lanes": [
+        { "slot": 0, "color": 0, "name": "Kick",       "starter": "x..............." },
+        { "slot": 1, "color": 1, "name": "Snare",      "starter": "....x.......x..." },
+        { "slot": 2, "color": 2, "name": "Closed Hat", "starter": "x.o.x.o.x.o.x.o." }
+      ],
+      "presets": [
+        { "name": "Liquid Two-Step", "bpm": 168, "patterns": ["x.........x.....", "....x..o.o..x...", "x.o.x.o.x.o.x.o."] },
+        { "name": "Jungle Roller",   "bpm": 165, "patterns": ["x..x......x.....", "....x..o.o..x..o", "x.oxx.oxx.oxx.ox"] },
+        { "name": "Half-Time 165",   "bpm": 165, "patterns": ["x.........x.....", "........x.......", "x.o.x.o.x.o.x.o."] }
+      ]
+    },
+    {
+      "id": "hd-04-jungle-chops",
+      "unit": 1,
+      "code": "2.2",
+      "title": "Liquid Chop Flip",
+      "prompt": "Press PLAY for fast breaks, flip Pads 1-8 for Liquid DnB chords!",
+      "why": "Liquid Drum and Bass pairs fast 165 BPM breakbeats with lush, floating jazz Rhodes chops. Because all 8 slices share a Mute Group, tapping Pads 1 through 8 lets you stutter and re-sequence chords cleanly at double speed without clashing.",
+      "widget": "PadLab",
+      "pad_lab_sub": "ChopFlip",
+      "bpm": 165,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop"], "softkeys": ["B1: Topics", "B2: Demo Flip", "B3: Next >"] },
+      "goal": { "kind": "TapPads", "min_hits": 4 },
+      "lab_pads": [
+        { "slot": 0, "caption": "Chop 1" }, { "slot": 1, "caption": "Chop 2" },
+        { "slot": 2, "caption": "Chop 3" }, { "slot": 3, "caption": "Chop 4" },
+        { "slot": 4, "caption": "Chop 5" }, { "slot": 5, "caption": "Chop 6" },
+        { "slot": 6, "caption": "Chop 7" }, { "slot": 7, "caption": "Chop 8" }
+      ]
+    },
+    {
+      "id": "hd-05-club-drop",
+      "unit": 1,
+      "code": "2.3",
+      "title": "Club Tension & Drop",
+      "prompt": "Mute Drums (P1), sweep K1 Filter + K2 Echo, slam P1 back on 1!",
+      "why": "Dance music lives and dies by tension and release. Strip the Drums with Pad 1 so only the chords float, roll down K1 Filter while swelling K2 Echo, then release Pad 1 on Beat 1 to bring the full floor energy crashing back in.",
+      "widget": "ArrangeSlots",
+      "arrange_mode": 1,
+      "bpm": 124,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop", "Mute"], "knobs": [{ "param": "MasterLpf", "label": "Filter" }, { "param": "MasterDelay", "label": "Echo" }], "softkeys": ["B1: Topics", "B2: Reset FX", "B3: Studio >"] },
+      "goal": { "kind": "ArrangeDrop", "min_hits": 3 }
+    },
+    {
+      "id": "hd-playground",
+      "unit": 2,
+      "code": "FREE",
+      "title": "Club Playground",
+      "prompt": "Full MPC 1.4: SEQ A-D, SONG, SD WAV, NOTE REPEAT, 16LVL & FX.",
+      "why": "Build your own House or Drum and Bass track from scratch! Switch presets with B2, load custom WAV breaks with SAMPLE SELECT, chain Verse/Drop with SHIFT+P12 Song Mode, roll snare fills with NOTE REPEAT, and export WAV + Stems + XPM in Settings.",
+      "widget": "Playground",
+      "bpm": 124,
+      "chrome": {
+        "top_badges": ["Title", "Transport", "Bpm", "Quantize", "Swing"],
+        "buttons": ["Play", "Stop", "SeqRecord", "Erase", "Minus", "Plus", "TapTempo", "Seq", "Sample", "Mute", "KnobFx", "SixteenLevels", "Chop", "NoteRepeat", "SampleSelect", "PadBank"],
+        "knobs": [{ "param": "Quantize", "label": "Snap" }, { "param": "MasterLpf", "label": "Filt" }, { "param": "Swing", "label": "Swg" }],
+        "softkeys": ["B1: Topics", "B2: Preset", "B3: Groove"]
+      },
+      "goal": { "kind": "None" }
+    }
+  ]
+}

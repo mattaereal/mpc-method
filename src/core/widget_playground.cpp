@@ -137,6 +137,29 @@ void PlaygroundWidget::on_pad(WidgetContext& ctx, int pad, uint8_t velocity, boo
         return;
     }
 
+    if (s.console_mode() == ConsoleMode::Song) {
+        if (pad < kNumSequences) {
+            s.set_song_slot_seq(s.song_cursor(), static_cast<uint8_t>(pad));
+            char msg[36];
+            snprintf(msg, sizeof(msg), "Song Slot %d -> Seq %c", s.song_cursor() + 1, 'A' + pad);
+            s.show_toast(msg, 1.1f);
+            s.set_song_cursor((s.song_cursor() + 1) % s.song_len());
+            s.set_pad_flash(pad, 1.0f);
+            s.dsp().trigger_click(true, 0.24f);
+        }
+        return;
+    }
+
+    if (s.console_mode() == ConsoleMode::SampleSelect) {
+        int slot = s.physical_to_kit_slot(pad);
+        s.set_selected_pad(slot);
+        s.trigger_kit_pad(pad, velocity, false);
+        char msg[36];
+        snprintf(msg, sizeof(msg), "Target Pad %d (%s)", slot + 1, s.pad_param(slot).name);
+        s.show_toast(msg, 1.1f);
+        return;
+    }
+
     if (s.console_mode() == ConsoleMode::SixteenLevels) {
         int slot = s.selected_pad();
         float semi = static_cast<float>(kScale16Semis[pad]);
@@ -191,6 +214,17 @@ void PlaygroundWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) {
             s.show_toast("Master FX Reset", 1.1f);
             return;
         }
+        if (s.console_mode() == ConsoleMode::SampleSelect) {
+            if (!s.sd_browser().go_parent()) s.show_toast("At SD card root", 1.0f);
+            return;
+        }
+        if (s.console_mode() == ConsoleMode::Song) {
+            s.cycle_song_len();
+            char msg[32];
+            snprintf(msg, sizeof(msg), "Song Chain: %d slots", s.song_len());
+            s.show_toast(msg, 1.2f);
+            return;
+        }
         const char* msg = load_playground_preset(s, ctx.state.preset_idx);
         ctx.state.preset_idx = (ctx.state.preset_idx + 1) % 4;
         s.sync_knob_targets();
@@ -199,10 +233,31 @@ void PlaygroundWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) {
         }
         s.show_toast(msg, 1.5f);
     } else if (btn == Button::B3) {
+        if (s.console_mode() == ConsoleMode::SampleSelect) {
+            char wav_path[512] = {};
+            if (s.sd_browser().enter_selected(wav_path, sizeof(wav_path)) && wav_path[0]) {
+                s.load_sd_wav_to_pad(s.selected_pad(), wav_path);
+            }
+            return;
+        }
+        if (s.console_mode() == ConsoleMode::Song) {
+            bool nxt = !s.song_mode_active();
+            s.set_song_mode_active(nxt);
+            if (nxt) {
+                s.set_active_seq(s.song_slot(0));
+                s.set_playing(true, false);
+                s.show_toast("Song Chain Playing!", 1.3f);
+            } else {
+                s.set_playing(false);
+                s.show_toast("Song Chain Stopped", 1.1f);
+            }
+            return;
+        }
         s.run_groove_check();
     } else if (btn == Button::Play) {
         if (s.is_playing()) {
             s.set_playing(false);
+            s.set_song_mode_active(false);
         } else {
             s.set_recording(false);
             s.set_playing(true, false);
@@ -210,6 +265,7 @@ void PlaygroundWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) {
     } else if (btn == Button::Stop) {
         s.set_playing(false);
         s.set_recording(false);
+        s.set_song_mode_active(false);
     } else if (btn == Button::SeqRecord) {
         if (s.is_recording()) {
             s.set_recording(false);
@@ -243,12 +299,38 @@ void PlaygroundWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) {
         }
     } else if (btn == Button::Chop) {
         s.set_console_mode(s.console_mode() == ConsoleMode::Chop ? ConsoleMode::Seq : ConsoleMode::Chop);
+    } else if (btn == Button::SampleSelect) {
+        if (s.console_mode() == ConsoleMode::SampleSelect) {
+            s.set_console_mode(ConsoleMode::Seq);
+        } else {
+            if (s.sd_browser().count() == 0 && s.sd_browser().root_dir()[0]) {
+                s.sd_browser().open_dir(s.sd_browser().root_dir());
+            }
+            s.set_console_mode(ConsoleMode::SampleSelect);
+        }
+    } else if (btn == Button::NoteRepeat) {
+        bool nxt = !s.note_repeat_on();
+        s.set_note_repeat(nxt);
+        s.show_toast(nxt ? "NOTE REPEAT ON (-/+ changes rate)" : "NOTE REPEAT OFF", 1.3f);
     } else if (btn == Button::WheelPush) {
-        if (s.console_mode() == ConsoleMode::Sample) s.toggle_sample_page();
+        if (s.console_mode() == ConsoleMode::Sample) {
+            s.toggle_sample_page();
+        } else if (s.console_mode() == ConsoleMode::SampleSelect) {
+            char wav_path[512] = {};
+            if (s.sd_browser().enter_selected(wav_path, sizeof(wav_path)) && wav_path[0]) {
+                s.load_sd_wav_to_pad(s.selected_pad(), wav_path);
+            }
+        } else if (s.console_mode() == ConsoleMode::Song) {
+            bool nxt = !s.song_mode_active();
+            s.set_song_mode_active(nxt);
+            if (nxt) { s.set_active_seq(s.song_slot(0)); s.set_playing(true, false); }
+            else { s.set_playing(false); }
+        }
     } else if (btn == Button::TapTempo) {
         s.handle_tap_tempo();
     } else if (btn == Button::Minus || btn == Button::Plus) {
-        s.step_edit_cursor(btn == Button::Plus ? 1 : -1);
+        if (s.note_repeat_on()) s.cycle_note_repeat_div(btn == Button::Plus ? 1 : -1);
+        else s.step_edit_cursor(btn == Button::Plus ? 1 : -1);
     } else if (btn == Button::Erase) {
         int st = s.edit_cursor_active() ? s.edit_step() : s.current_step_seq();
         s.erase_step_at(st);
@@ -278,6 +360,12 @@ void PlaygroundWidget::on_encoder(WidgetContext& ctx, int delta) {
         char msg[32];
         snprintf(msg, sizeof(msg), "Sequence %c active", 'A' + next_sq);
         s.show_toast(msg, 1.1f);
+    } else if (s.console_mode() == ConsoleMode::SampleSelect) {
+        s.sd_browser().move_cursor(dir);
+        s.dsp().trigger_click(false, 0.14f);
+    } else if (s.console_mode() == ConsoleMode::Song) {
+        s.set_song_cursor((s.song_cursor() + dir + s.song_len()) % s.song_len());
+        s.dsp().trigger_click(false, 0.14f);
     } else {
         s.set_bpm(clampf(s.bpm() + static_cast<float>(delta), 60.0f, 190.0f));
     }
@@ -289,6 +377,87 @@ void PlaygroundWidget::on_tick(WidgetContext& ctx, float dt) {
 
 void PlaygroundWidget::render_body(const WidgetContext& ctx, Canvas& c, const Palette& p, Rect body) const {
     const Studio& s = ctx.studio;
+
+    if (s.console_mode() == ConsoleMode::SampleSelect) {
+        int y0 = body.y + 3;
+        int h = body.h - 6;
+        c.fill(8, y0, 304, h, p.card);
+        c.rect(8, y0, 304, h, p.border);
+        char hdr[48];
+        snprintf(hdr, sizeof(hdr), "SD WAV -> Pad %d (%s)", s.selected_pad() + 1, s.pad_param(s.selected_pad()).name);
+        c.text(kFont11B, 14, y0 + 4, hdr, p.sky, 224);
+        c.pill(kFont10, 232, y0 + 3, 74, 15, p.green, p.green, "READ-ONLY", p.accent_ink);
+
+        const SdBrowser& br = s.sd_browser();
+        const char* rel = br.current_dir();
+        size_t rlen = strlen(br.root_dir());
+        if (rlen > 1 && strncmp(rel, br.root_dir(), rlen) == 0) {
+            rel += rlen;
+            if (!rel[0]) rel = "/";
+        }
+        c.text(kFont10, 14, y0 + 21, rel, p.ink_dim, 304);
+
+        int cnt = br.count();
+        int cur = br.cursor();
+        int top = (cur >= 5) ? (cur - 4) : 0;
+        if (cnt == 0) {
+            c.text_center(kFont10, 160, y0 + 82, "No WAV files or folders here (B2: Up Dir)", p.ink_dim);
+        } else {
+            for (int row = 0; row < 5 && (top + row) < cnt; ++row) {
+                int idx = top + row;
+                const SdBrowserEntry& e = br.entry(idx);
+                int ry = y0 + 37 + row * 24;
+                bool sel = (idx == cur);
+                c.fill(12, ry, 296, 21, sel ? p.card_hi : p.inset);
+                c.rect(12, ry, 296, 21, sel ? p.accent : p.border);
+                char lb[58];
+                if (e.is_dir) snprintf(lb, sizeof(lb), "[DIR] %s/", e.name);
+                else snprintf(lb, sizeof(lb), "%s", e.name);
+                c.text(sel ? kFont11B : kFont10, 18, ry + 4, lb, e.is_dir ? p.amber : p.ink, 300);
+            }
+        }
+        c.fill(12, y0 + h - 22, 296, 18, p.inset);
+        c.rect(12, y0 + h - 22, 296, 18, p.border);
+        c.text(kFont10, 18, y0 + h - 18, br.selected_info()[0] ? br.selected_info() : "Tap any Pad to change load target", p.sky, 302);
+        return;
+    }
+
+    if (s.console_mode() == ConsoleMode::Song) {
+        int y0 = body.y + 3;
+        int h = body.h - 6;
+        c.fill(8, y0, 304, h, p.card);
+        c.rect(8, y0, 304, h, p.border);
+        c.text(kFont11B, 14, y0 + 5, "Song Mode Chain (SHIFT+P12)", p.ink);
+        c.pill(kFont10, 234, y0 + 4, 72, 15,
+               s.song_mode_active() ? p.green : p.inset,
+               s.song_mode_active() ? p.green : p.amber,
+               s.song_mode_active() ? "PLAYING" : "EDIT",
+               s.song_mode_active() ? p.accent_ink : p.amber);
+
+        const uint32_t seq_cols[4] = {p.accent, p.sky, p.green, p.amber};
+        int slen = s.song_len();
+        for (int i = 0; i < slen; ++i) {
+            int col = i % 4;
+            int row = i / 4;
+            int x = 14 + col * 74;
+            int y = y0 + 30 + row * 56;
+            uint8_t sq = s.song_slot(i) & 3u;
+            bool is_play = s.song_mode_active() && s.is_playing() && (i == s.song_play_idx());
+            bool is_cur = (i == s.song_cursor());
+            uint32_t scol = seq_cols[sq];
+            c.fill(x, y, 68, 48, is_play ? scol : (is_cur ? p.card_hi : p.inset));
+            c.rect(x, y, 68, 48, is_cur ? p.ink : scol);
+            if (is_cur) c.rect(x + 1, y + 1, 66, 46, scol);
+            char num[10];
+            snprintf(num, sizeof(num), "Bar %d", i + 1);
+            c.text_center(kFont10, x + 34, y + 5, num, is_play ? p.accent_ink : p.ink_dim);
+            char sq_s[10];
+            snprintf(sq_s, sizeof(sq_s), "Seq %c", 'A' + sq);
+            c.text_center(kFont13, x + 34, y + 21, sq_s, is_play ? p.accent_ink : scol);
+        }
+        c.text(kFont10, 14, y0 + h - 18, "Pads 1-4: Set Seq A-D | Wheel: Slot | B2: 2/4/8", p.ink_dim);
+        return;
+    }
 
     if (s.console_mode() == ConsoleMode::KnobFx) {
         int y0 = body.y + 4;
@@ -462,9 +631,7 @@ void PlaygroundWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pa
             c.fill(sx, wy + 1, 2, wh - 2, p.green);
             c.fill(ex, wy + 1, 2, wh - 2, p.accent);
         }
-        char meta[54];
-        snprintf(meta, sizeof(meta), "Mute Grp: %d  |  Wheel: Pad  |  B2: Page", pm.mute_group > 0 ? pm.mute_group : 0);
-        c.text(kFont10, 12, wy + wh + 4, meta, p.ink_dim);
+        c.text(kFont10, 12, wy + wh + 4, "B2: Page  |  Wheel: Pad  |  SHIFT+P11: 1.4 Flatten FX", p.ink_dim);
         return;
     }
 
@@ -558,7 +725,7 @@ void PlaygroundWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pa
 
     int py = my + 27;
     if (py + 14 <= body.y + body.h) {
-        c.text(kFont10, 8, py, "SEQ: A-D | KNOB FX | 16LVL | CHOP | B2: Preset", p.ink_dim);
+        c.text(kFont10, 8, py, "SEQ A-D | SONG:SH+P12 | SD WAV | NR | B2:Preset", p.ink_dim);
     }
 }
 
@@ -566,6 +733,17 @@ void PlaygroundWidget::get_pad_leds(const WidgetContext& ctx, uint8_t out_rgb[kN
     memset(out_rgb, 0, kNumPads * 3);
     const Studio& s = ctx.studio;
     float breath = 0.68f + 0.32f * sinf(s.time_sec() * 3.6f);
+
+    if (s.console_mode() == ConsoleMode::Song) {
+        static const Rgb kSeqRgb[4] = {{118, 42, 26}, {32, 82, 122}, {28, 102, 66}, {118, 80, 18}};
+        for (int i = 0; i < 4; ++i) {
+            float fl = s.pad_flash(i);
+            out_rgb[i][0] = static_cast<uint8_t>(clampi(static_cast<int>(kSeqRgb[i].r * 0.8f + fl * 70), 0, 127));
+            out_rgb[i][1] = static_cast<uint8_t>(clampi(static_cast<int>(kSeqRgb[i].g * 0.8f + fl * 70), 0, 127));
+            out_rgb[i][2] = static_cast<uint8_t>(clampi(static_cast<int>(kSeqRgb[i].b * 0.8f + fl * 70), 0, 127));
+        }
+        return;
+    }
 
     if (s.console_mode() == ConsoleMode::Mute) {
         // Strictly 4 track mute pads (fixes P2 #21 ghost Pad 5!)
@@ -615,7 +793,8 @@ void PlaygroundWidget::get_pad_leds(const WidgetContext& ctx, uint8_t out_rgb[kN
             out_rgb[p][1] = static_cast<uint8_t>(clampi(static_cast<int>(kRoleCol[role].g + fl * 95), 0, 127));
             out_rgb[p][2] = static_cast<uint8_t>(clampi(static_cast<int>(kRoleCol[role].b + fl * 95), 0, 127));
         } else {
-            float sc = (s.console_mode() == ConsoleMode::Sample && slot == s.selected_pad()) ? breath : 0.72f;
+            float sc = ((s.console_mode() == ConsoleMode::Sample || s.console_mode() == ConsoleMode::SampleSelect) &&
+                        slot == s.selected_pad()) ? breath : 0.72f;
             out_rgb[p][0] = static_cast<uint8_t>(kRoleCol[role].r * sc);
             out_rgb[p][1] = static_cast<uint8_t>(kRoleCol[role].g * sc);
             out_rgb[p][2] = static_cast<uint8_t>(kRoleCol[role].b * sc);
@@ -636,6 +815,8 @@ void PlaygroundWidget::get_button_leds(const WidgetContext& ctx, uint8_t out_btn
     out_btn[static_cast<int>(Button::KnobFx)] = (s.console_mode() == ConsoleMode::KnobFx) ? 255 : 55;
     out_btn[static_cast<int>(Button::SixteenLevels)] = (s.console_mode() == ConsoleMode::SixteenLevels) ? 255 : 55;
     out_btn[static_cast<int>(Button::Chop)] = (s.console_mode() == ConsoleMode::Chop) ? 255 : 55;
+    out_btn[static_cast<int>(Button::SampleSelect)] = (s.console_mode() == ConsoleMode::SampleSelect) ? 255 : 55;
+    out_btn[static_cast<int>(Button::NoteRepeat)] = s.note_repeat_on() ? 255 : 55;
     out_btn[static_cast<int>(Button::TapTempo)] = 50;
 }
 

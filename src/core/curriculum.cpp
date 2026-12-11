@@ -98,6 +98,7 @@ PadLabSub parse_pad_lab_sub(const char* s) {
     if (str_eq(s, "ScalePads")) return PadLabSub::ScalePads;
     if (str_eq(s, "ChordBuilder")) return PadLabSub::ChordBuilder;
     if (str_eq(s, "ChopFlip")) return PadLabSub::ChopFlip;
+    if (str_eq(s, "DynamicsRolls")) return PadLabSub::DynamicsRolls;
     return PadLabSub::MeetSounds;
 }
 
@@ -107,6 +108,8 @@ ShaperViz parse_shaper_viz(const char* s) {
     if (str_eq(s, "SpaceTail")) return ShaperViz::SpaceTail;
     if (str_eq(s, "WaveformTrim")) return ShaperViz::WaveformTrim;
     if (str_eq(s, "PitchSync")) return ShaperViz::PitchSync;
+    if (str_eq(s, "MixFix")) return ShaperViz::MixFix;
+    if (str_eq(s, "ResampleLab")) return ShaperViz::ResampleLab;
     return ShaperViz::TempoGauge;
 }
 
@@ -165,7 +168,8 @@ uint32_t parse_buttons_mask(const JsonVal* arr, WidgetKind wk) {
                    btn_bit(Button::Minus) | btn_bit(Button::Plus) | btn_bit(Button::TapTempo) |
                    btn_bit(Button::Seq) | btn_bit(Button::Sample) | btn_bit(Button::Mute) |
                    btn_bit(Button::KnobFx) | btn_bit(Button::SixteenLevels) |
-                   btn_bit(Button::Chop) | btn_bit(Button::PadBank);
+                   btn_bit(Button::Chop) | btn_bit(Button::NoteRepeat) |
+                   btn_bit(Button::SampleSelect) | btn_bit(Button::PadBank);
         }
         return kTransportButtons;
     }
@@ -185,6 +189,8 @@ uint32_t parse_buttons_mask(const JsonVal* arr, WidgetKind wk) {
         else if (b == "KnobFx") m |= btn_bit(Button::KnobFx);
         else if (b == "SixteenLevels") m |= btn_bit(Button::SixteenLevels);
         else if (b == "Chop") m |= btn_bit(Button::Chop);
+        else if (b == "NoteRepeat") m |= btn_bit(Button::NoteRepeat);
+        else if (b == "SampleSelect") m |= btn_bit(Button::SampleSelect);
         else if (b == "PadBank") m |= btn_bit(Button::PadBank);
     }
     return m;
@@ -240,8 +246,8 @@ void load_builtin_course(CourseData& out) {
     str_copy(out.credits[1].license, sizeof(out.credits[1].license), "GS-v2.0 Open");
     str_copy(out.credits[1].author, sizeof(out.credits[1].author), "S. Christian Collins (GeneralUser GS)");
 
-    // 6 Units covering complete producer journey -> MPC Playground!
-    out.unit_count = 6;
+    // 7 Units covering the complete producer journey -> MPC Playground!
+    out.unit_count = 7;
     str_copy(out.units[0].title, sizeof(out.units[0].title), "1. Make Beats");
     str_copy(out.units[0].subtitle, sizeof(out.units[0].subtitle), "Sounds, Grid, Tempo, Swing & Live");
     str_copy(out.units[1].title, sizeof(out.units[1].title), "2. Shape Sound");
@@ -252,10 +258,12 @@ void load_builtin_course(CourseData& out) {
     str_copy(out.units[3].subtitle, sizeof(out.units[3].subtitle), "Trim Zero-Cross, Loop Chops & Pitch Sync");
     str_copy(out.units[4].title, sizeof(out.units[4].title), "5. Song & Drops");
     str_copy(out.units[4].subtitle, sizeof(out.units[4].subtitle), "Sequences A/B & Live Performance Drops");
-    str_copy(out.units[5].title, sizeof(out.units[5].title), "MPC Playground");
-    str_copy(out.units[5].subtitle, sizeof(out.units[5].subtitle), "Full 4-Track MPC 1.4 Workstation");
+    str_copy(out.units[5].title, sizeof(out.units[5].title), "6. Pro Craft");
+    str_copy(out.units[5].subtitle, sizeof(out.units[5].subtitle), "Note Repeat, Broken Mix & 1.4 Resample");
+    str_copy(out.units[6].title, sizeof(out.units[6].title), "MPC Playground");
+    str_copy(out.units[6].subtitle, sizeof(out.units[6].subtitle), "Full 4-Track MPC 1.4 Workstation");
 
-    out.lesson_count = 19;
+    out.lesson_count = 23;
 
     // -------------------------------------------------------------------------
     // UNIT 1: MAKE BEATS (Lessons 0..6 -> 1.1..1.7)
@@ -757,27 +765,102 @@ void load_builtin_course(CourseData& out) {
         l.chrome.enabled_buttons = kTransportButtons | btn_bit(Button::Mute);
         add_knob(l.chrome, KnobParam::MasterLpf,   "Filter");
         add_knob(l.chrome, KnobParam::MasterDelay, "Echo");
-        set_softkeys(l.chrome, "B1: Topics", "B2: Reset FX", "B3: Studio >");
+        set_softkeys(l.chrome, "B1: Topics", "B2: Reset FX", "B3: Next >");
         l.goal.kind = GoalKind::ArrangeDrop;
         l.goal.min_hits = 3;
     }
 
     // -------------------------------------------------------------------------
-    // UNIT 6: OPEN MPC PLAYGROUND (Lesson 19 -> FREE -> index 18? Wait: count=20!)
+    // UNIT 6: PRO CRAFT (Lessons 19..21 -> 6.1..6.3)
     // -------------------------------------------------------------------------
-    out.lesson_count = 20;
     {
         LessonSpec& l = out.lessons[19];
-        str_copy(l.id, sizeof(l.id), "mpc-playground");
+        str_copy(l.id, sizeof(l.id), "u6-01-dynamics-rolls");
         l.unit_idx = 5;
+        str_copy(l.code, sizeof(l.code), "6.1");
+        str_copy(l.title, sizeof(l.title), "Ghosts & Rolls");
+        str_copy(l.prompt, sizeof(l.prompt), "Tap P2 soft+hard, choke P4->P3, hold NOTE REPEAT + P3!");
+        str_copy(l.why, sizeof(l.why),
+                 "Human drummers never hit every note at 100% volume. Quiet ghost snares between loud backbeats create pocket. Closed Hat (P3) chokes Open Hat (P4) just like a real foot pedal. Press NOTE REPEAT (or B2) and hold Pad 3 for synced 1/8, 1/16, or 1/32 trap rolls, using finger pressure to swell volume!");
+        l.widget = WidgetKind::PadLab;
+        l.pad_lab_sub = PadLabSub::DynamicsRolls;
+        l.default_bpm = 96.0f;
+        l.chrome.top_badges = kTopTitle | kTopTransport | kTopBpm;
+        l.chrome.enabled_buttons = kTransportButtons | btn_bit(Button::NoteRepeat) |
+                                   btn_bit(Button::Minus) | btn_bit(Button::Plus);
+        set_softkeys(l.chrome, "B1: Topics", "B2: Repeat Rate", "B3: Next >");
+        l.goal.kind = GoalKind::TapPads;
+        l.goal.min_hits = 3;
+        l.lab_pad_count = 4;
+        l.lab_pads[0] = 0; str_copy(l.lab_captions[0], sizeof(l.lab_captions[0]), "Kick");
+        l.lab_pads[1] = 1; str_copy(l.lab_captions[1], sizeof(l.lab_captions[1]), "Snare (Ghost)");
+        l.lab_pads[2] = 2; str_copy(l.lab_captions[2], sizeof(l.lab_captions[2]), "Cl Hat (Choke)");
+        l.lab_pads[3] = 6; str_copy(l.lab_captions[3], sizeof(l.lab_captions[3]), "Open Hat");
+    }
+
+    {
+        LessonSpec& l = out.lessons[20];
+        str_copy(l.id, sizeof(l.id), "u6-02-fix-broken-mix");
+        l.unit_idx = 5;
+        str_copy(l.code, sizeof(l.code), "6.2");
+        str_copy(l.title, sizeof(l.title), "Fix This Broken Mix");
+        str_copy(l.prompt, sizeof(l.prompt), "Fix 3 real mix flaws! Turn K1, B2 = Pro Ref, Wheel = Round.");
+        str_copy(l.why, sizeof(l.why),
+                 "Good mixing fixes clashes before adding effects. Round 1 has muddy low-end fighting the Kick: raise K1 High-Pass to carve room. Round 2 has a harsh buzzy synth: lower K1 Low-Pass until warm. Round 3 has a quiet buried Snare: balance K1 Level cleanly. Press B2 anytime to compare against the Pro Fix!");
+        l.widget = WidgetKind::SoundShaper;
+        l.shaper_viz = ShaperViz::MixFix;
+        l.default_bpm = 92.0f;
+        l.chrome.top_badges = kTopTitle | kTopTransport | kTopBpm;
+        l.chrome.enabled_buttons = kTransportButtons;
+        add_knob(l.chrome, KnobParam::MasterHpf, "Mix Fix");
+        set_softkeys(l.chrome, "B1: Topics", "B2: Pro Fix A/B", "B3: Next >");
+        l.goal.kind = GoalKind::MoveParam;
+        l.goal.min_delta = 0.25f;
+        l.shaper_init_p1 = 0.0f;
+        add_shaper_preset(l, "1. Muddy Bass (HPF)", 0.36f, 0.0f);
+        add_shaper_preset(l, "2. Harsh Top (LPF)",  0.48f, 0.0f);
+        add_shaper_preset(l, "3. Buried Snare",     0.82f, 0.0f);
+    }
+
+    {
+        LessonSpec& l = out.lessons[21];
+        str_copy(l.id, sizeof(l.id), "u6-03-resample-export");
+        l.unit_idx = 5;
+        str_copy(l.code, sizeof(l.code), "6.3");
+        str_copy(l.title, sizeof(l.title), "1.4 Resample & Export");
+        str_copy(l.prompt, sizeof(l.prompt), "Dial K1 Filter + K2 Echo, press B2 to Flatten into Pad 4!");
+        str_copy(l.why, sizeof(l.why),
+                 "Stock Akai 1.4 gives one Knob FX per pad, so pros use Resample/Flatten Pad to print Filter or Echo straight into a fresh audio waveform, freeing the FX slot to stack a second effect! Dial K1 Cutoff and K2 Echo, press B2 Flatten Pad to print live, then explore full WAV, Stems & XPM export in Settings.");
+        l.widget = WidgetKind::SoundShaper;
+        l.shaper_viz = ShaperViz::ResampleLab;
+        l.default_bpm = 90.0f;
+        l.chrome.top_badges = kTopTitle;
+        l.chrome.enabled_buttons = kTransportButtons;
+        add_knob(l.chrome, KnobParam::MasterLpf,   "Cutoff");
+        add_knob(l.chrome, KnobParam::MasterDelay, "Echo");
+        set_softkeys(l.chrome, "B1: Topics", "B2: Flatten Pad", "B3: Studio >");
+        l.goal.kind = GoalKind::MoveParam;
+        l.goal.min_delta = 0.10f;
+        l.shaper_init_p1 = 0.56f;
+        l.shaper_init_p2 = 0.42f;
+    }
+
+    // -------------------------------------------------------------------------
+    // UNIT 7: OPEN MPC PLAYGROUND (Lesson 22 -> FREE)
+    // -------------------------------------------------------------------------
+    out.lesson_count = 23;
+    {
+        LessonSpec& l = out.lessons[22];
+        str_copy(l.id, sizeof(l.id), "mpc-playground");
+        l.unit_idx = 6;
         str_copy(l.code, sizeof(l.code), "FREE");
         str_copy(l.title, sizeof(l.title), "MPC Playground");
-        str_copy(l.prompt, sizeof(l.prompt), "Full 4-track MPC 1.4 studio: SEQ, SAMPLE, MUTE, FX, 16LVL, CHOP.");
+        str_copy(l.prompt, sizeof(l.prompt), "Full MPC 1.4: SEQ, SONG, SAMPLE, SD WAV, NOTE REPEAT, FX.");
         str_copy(l.why, sizeof(l.why),
-                 "Everything you learned works together here. All 16 pads, 4 tracks (Drums, Chords, Bass, Perc), 4 Sequences (A-D via SEQ), live SEQ REC, Step Cursor ERASE (-/+), SHIFT+P14 Time Correct Swing, SAMPLE trim, MUTE deck, KNOB FX curve, 16 LEVELS scale mode, CHOP slicer, and WAV export in Settings!");
+                 "Complete 4-track MPC 1.4 workstation: SEQ (A-D), SHIFT+P12 Song Chain, SHIFT+P14 Swing, SAMPLE trim + 1.4 Flatten Pad, SAMPLE SELECT read-only SD WAV browser, NOTE REPEAT + Aftertouch swells, MUTE deck, KNOB FX curve, 16 LEVELS scale, CHOP slicer, USB SD Access, and WAV + Stems + XPM export!");
         l.widget = WidgetKind::Playground;
         l.default_bpm = 90.0f;
-        l.carry_pattern = false; // Playground owns its dedicated persistent project buffer!
+        l.carry_pattern = false;
         l.enable_chord_bed = false;
         l.chrome.top_badges = kTopTitle | kTopTransport | kTopBpm | kTopQuantize | kTopSwing;
         l.chrome.enabled_buttons = kTransportButtons |
@@ -786,10 +869,11 @@ void load_builtin_course(CourseData& out) {
                                    btn_bit(Button::TapTempo) | btn_bit(Button::Seq) |
                                    btn_bit(Button::Sample) | btn_bit(Button::Mute) |
                                    btn_bit(Button::KnobFx) | btn_bit(Button::SixteenLevels) |
-                                   btn_bit(Button::Chop) | btn_bit(Button::PadBank);
+                                   btn_bit(Button::Chop) | btn_bit(Button::NoteRepeat) |
+                                   btn_bit(Button::SampleSelect) | btn_bit(Button::PadBank);
         add_knob(l.chrome, KnobParam::Quantize,  "Snap");
-        add_knob(l.chrome, KnobParam::MasterLpf, "Filter");
-        add_knob(l.chrome, KnobParam::Swing,     "Swing");
+        add_knob(l.chrome, KnobParam::MasterLpf, "Filt");
+        add_knob(l.chrome, KnobParam::Swing,     "Swg");
         set_softkeys(l.chrome, "B1: Topics", "B2: Preset", "B3: Groove");
         l.goal.kind = GoalKind::None;
     }
@@ -823,19 +907,15 @@ bool load_course_json_file(const char* json_path, CourseData& out) {
     if (title[0]) str_copy(parsed.title, sizeof(parsed.title), title);
     if (author[0]) str_copy(parsed.author, sizeof(parsed.author), author);
 
-    if (const JsonVal* kit = root.get("kit"); kit && kit->is_arr()) {
+    if (const JsonVal* kit = root.get("kit"); kit && kit->is_arr() && !kit->arr.empty()) {
+        memset(parsed.kit, 0, sizeof(parsed.kit)); // Clear inherited builtin kit slots so pack switch never leaks Course 1 samples!
         for (const auto& kv : kit->arr) {
             if (!kv.is_obj()) continue;
             int slot = kv.get_int("slot", -1);
             if (slot < 0 || slot >= kTotalSlots) continue;
-            // Copy fallback strings BEFORE set_pad() zeroes the destination struct (fixes P1 #4 aliasing!)
-            char fb_name[16];
-            char fb_sample[96];
-            str_copy(fb_name, sizeof(fb_name), parsed.kit[slot].name);
-            str_copy(fb_sample, sizeof(fb_sample), parsed.kit[slot].sample_path);
             set_pad(parsed.kit[slot],
-                    kv.get_str("name", fb_name),
-                    kv.get_str("sample", fb_sample),
+                    kv.get_str("name", "Pad"),
+                    kv.get_str("sample", ""),
                     clampf(static_cast<float>(kv.get_num("level", 0.85)), 0.05f, 1.15f),
                     clampf(static_cast<float>(kv.get_num("pan", 0.0)), -1.0f, 1.0f),
                     static_cast<int8_t>(clampi(kv.get_int("mute_group", -1), -1, 8)),
@@ -1157,7 +1237,7 @@ bool save_project_file(const char* path, float bpm, float swing_pct, uint8_t qua
 
     FILE* f = fopen(tmp, "wb");
     if (!f) return false;
-    ProjectHeader hdr = {{'M', 'P', 'M', '1'}, 1u, bpm, swing_pct, quant_strength, {0, 0, 0}};
+    ProjectHeader hdr = {{'M', 'P', 'M', '1'}, 2u, bpm, swing_pct, quant_strength, {0, 0, 0}};
     bool ok = (fwrite(&hdr, sizeof(hdr), 1, f) == 1) &&
               (fwrite(seqs, sizeof(SequenceData), kNumSequences, f) == kNumSequences) &&
               (fwrite(pads, sizeof(PadParams), kNumPads, f) == kNumPads) &&
@@ -1185,7 +1265,7 @@ bool load_project_file(const char* path, float& bpm, float& swing_pct, uint8_t& 
     PadParams tmp_pads[kNumPads];
     bool ok = (fread(&hdr, sizeof(hdr), 1, f) == 1) &&
               (memcmp(hdr.magic, "MPM1", 4) == 0) &&
-              (hdr.version == 1u) &&
+              (hdr.version == 2u) &&
               (fread(tmp_seqs, sizeof(SequenceData), kNumSequences, f) == kNumSequences) &&
               (fread(tmp_pads, sizeof(PadParams), kNumPads, f) == kNumPads);
     fclose(f);
@@ -1266,6 +1346,82 @@ bool write_wav_file_stereo(const char* path, const float* l, const float* r, uin
         pos += n;
     }
     if (ok) ok = (fflush(f) == 0) && (fsync(fileno(f)) == 0);
+    bool cl = (fclose(f) == 0);
+    return ok && cl;
+}
+
+namespace {
+
+void xml_escape(const char* src, char* dst, size_t cap) {
+    if (!dst || cap == 0) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t w = 0;
+    for (size_t i = 0; src[i] && w + 1 < cap; ++i) {
+        const char* rep = nullptr;
+        switch (src[i]) {
+            case '&':  rep = "&amp;";  break;
+            case '<':  rep = "&lt;";   break;
+            case '>':  rep = "&gt;";   break;
+            case '"':  rep = "&quot;"; break;
+            case '\'': rep = "&apos;"; break;
+            default:   break;
+        }
+        if (rep) {
+            size_t rl = strlen(rep);
+            if (w + rl >= cap) break;
+            memcpy(dst + w, rep, rl);
+            w += rl;
+        } else {
+            dst[w++] = src[i];
+        }
+    }
+    dst[w] = '\0';
+}
+
+} // namespace
+
+bool write_xpm_program_file(const char* path, const char* prog_name, const PadParams pads[kNumPads]) {
+    if (!path || !path[0]) return false;
+    FILE* f = fopen(path, "wb");
+    if (!f) return false;
+    char esc_prog[128];
+    xml_escape((prog_name && prog_name[0]) ? prog_name : "MPC-Method-Kit", esc_prog, sizeof(esc_prog));
+    fprintf(f,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<MPCVObject>\n"
+            "  <Version><File_Version>2.1</File_Version><Application>MPC Method OS</Application></Version>\n"
+            "  <Program type=\"Drum\">\n"
+            "    <ProgramName>%s</ProgramName>\n"
+            "    <Instruments>\n", esc_prog);
+    for (int i = 0; i < kNumPads; ++i) {
+        const char* base = strrchr(pads[i].sample_path, '/');
+        base = base ? (base + 1) : pads[i].sample_path;
+        char stem[64];
+        str_copy(stem, sizeof(stem), base);
+        size_t len = strlen(stem);
+        if (len > 4 && strcasecmp(stem + len - 4, ".wav") == 0) stem[len - 4] = '\0';
+        char esc_stem[192], esc_base[256];
+        xml_escape(stem, esc_stem, sizeof(esc_stem));
+        xml_escape(base, esc_base, sizeof(esc_base));
+        fprintf(f,
+                "      <Instrument number=\"%d\">\n"
+                "        <Volume>%.3f</Volume>\n"
+                "        <Pan>%.3f</Pan>\n"
+                "        <MuteGroup>%d</MuteGroup>\n"
+                "        <Layers><Layer number=\"1\">\n"
+                "          <Active>True</Active>\n"
+                "          <SampleName>%s</SampleName>\n"
+                "          <SampleFile>%s</SampleFile>\n"
+                "          <SliceStart>%u</SliceStart>\n"
+                "          <SliceEnd>%u</SliceEnd>\n"
+                "        </Layer></Layers>\n"
+                "      </Instrument>\n",
+                i + 1, pads[i].level, (pads[i].pan + 1.0f) * 0.5f,
+                pads[i].mute_group > 0 ? pads[i].mute_group : 0,
+                esc_stem, esc_base, pads[i].start_frame, pads[i].end_frame);
+    }
+    fprintf(f, "    </Instruments>\n  </Program>\n</MPCVObject>\n");
+    bool ok = (fflush(f) == 0) && (fsync(fileno(f)) == 0);
     bool cl = (fclose(f) == 0);
     return ok && cl;
 }

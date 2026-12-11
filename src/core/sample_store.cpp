@@ -121,11 +121,12 @@ void SampleStore::recompute_ram_usage() {
     total_ram_bytes_ = sum;
 }
 
-bool SampleStore::inspect_wav_header(const uint8_t* data, size_t size, WavHeaderInfo& out) {
+bool SampleStore::inspect_wav_header(const uint8_t* data, size_t size, WavHeaderInfo& out, size_t total_file_bytes) {
     memset(&out, 0, sizeof(out));
     if (!data || size < 44) return false;
     if (memcmp(data, "RIFF", 4) != 0 || memcmp(data + 8, "WAVE", 4) != 0) return false;
 
+    const size_t full_sz = (total_file_bytes > size) ? total_file_bytes : size;
     bool has_fmt = false;
     bool has_data = false;
     size_t pos = 12;
@@ -150,13 +151,14 @@ bool SampleStore::inspect_wav_header(const uint8_t* data, size_t size, WavHeader
             has_fmt = true;
         } else if (memcmp(data + pos, "data", 4) == 0) {
             out.data_offset = static_cast<uint32_t>(payload);
-            out.data_bytes = static_cast<uint32_t>(chunk_len);
+            size_t data_avail = (full_sz > payload) ? (full_sz - payload) : 0u;
+            out.data_bytes = static_cast<uint32_t>((csz <= data_avail) ? csz : data_avail);
             has_data = true;
         }
 
-        size_t adv = 8u + static_cast<size_t>(csz) + (csz & 1u);
-        if (adv < 8u || pos + adv <= pos) break;
-        pos += adv;
+        uint64_t adv = 8ULL + static_cast<uint64_t>(csz) + (csz & 1u);
+        if (adv > static_cast<uint64_t>(size - pos)) break;
+        pos += static_cast<size_t>(adv);
     }
 
     if (!has_fmt || !has_data) return false;
@@ -184,9 +186,7 @@ bool SampleStore::load_wav_memory(int slot, const uint8_t* data, size_t size) {
     WavHeaderInfo info;
     if (!inspect_wav_header(data, size, info)) return false;
 
-    // Free old slot first so replacing a large clip never trips the 64 MB cap unnecessarily
-    unload_slot(slot);
-
+    // Check 64 MB budget BEFORE unloading the destination slot so a rejected load preserves existing audio!
     const uint8_t ch = static_cast<uint8_t>(info.channels);
     const uint32_t bps = info.bits_per_sample / 8u;
     const uint32_t max_src_frames = static_cast<uint32_t>(
@@ -194,15 +194,18 @@ bool SampleStore::load_wav_memory(int slot, const uint8_t* data, size_t size) {
     uint32_t src_frames = info.frame_count;
     if (src_frames > max_src_frames) src_frames = max_src_frames;
 
-    // Estimate final RAM bytes and check 64 MB budget
     uint32_t est_dst_frames = (info.sample_rate == kSampleRate)
         ? src_frames
         : static_cast<uint32_t>(static_cast<double>(src_frames) * kSampleRate / info.sample_rate + 1.0);
     if (est_dst_frames > kMaxClipFrames) est_dst_frames = kMaxClipFrames;
     size_t needed_bytes = static_cast<size_t>(est_dst_frames) * ch * sizeof(int16_t);
-    if (total_ram_bytes_ + needed_bytes > kMaxTotalRamBytes) {
+    size_t cur_slot_bytes = slots_[slot].pcm.size() * sizeof(int16_t);
+    size_t projected = (total_ram_bytes_ >= cur_slot_bytes) ? (total_ram_bytes_ - cur_slot_bytes) : 0u;
+    if (projected + needed_bytes > kMaxTotalRamBytes) {
         return false;
     }
+
+    unload_slot(slot);
 
     SampleBuffer& sb = slots_[slot];
     const uint8_t* src_ptr = data + info.data_offset;

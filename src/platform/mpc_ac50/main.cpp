@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Akai MPC Sample 1.4.0.8 standalone entrypoint for MPC Method OS (v0.3.0).
-// Supports multi-course scanning, atomic persistence, WAV export, and safe in-OS USB SD Access.
+// Akai MPC Sample 1.4.0.8 standalone entrypoint for MPC Method OS (v1.0.0).
+// Supports multi-course scanning, SD WAV browser, WAV/Stems/XPM export & safe USB SD Access.
 
 #include "../../core/studio.h"
 #include "../../core/ui_paper.h"
@@ -146,6 +146,11 @@ int main(int argc, char** argv) {
     mm::render_studio_frame(studio, fb);
     display.present_xrgb8888(fb);
 
+    if (sd_root && sd_root[0]) {
+        studio.set_sd_root(sd_root);
+    } else if (course_dir && course_dir[0]) {
+        studio.set_sd_root(course_dir);
+    }
     if (courses_dir && courses_dir[0]) {
         studio.scan_courses_dir(courses_dir);
     }
@@ -240,6 +245,8 @@ int main(int argc, char** argv) {
             char err[64] = {};
             bool ok = usb_sd.disable(err, sizeof(err));
             if (ok) {
+                if (sd_root && sd_root[0]) studio.set_sd_root(sd_root);
+                else if (course_dir && course_dir[0]) studio.set_sd_root(course_dir);
                 if (courses_dir && courses_dir[0]) studio.scan_courses_dir(courses_dir);
                 const char* reload_dir = studio.active_course_dir()[0] ? studio.active_course_dir() : course_dir;
                 if (reload_dir && reload_dir[0]) studio.load_course_from_dir(reload_dir);
@@ -251,21 +258,28 @@ int main(int argc, char** argv) {
             last_tick = now_sec();
         }
 
-        // Handle Export Mix WAV request from Settings (writes universal 44.1kHz stereo WAV to SD!)
+        // Handle Export Mix, Stems & XPM request from Settings
         if (studio.consume_export_wav_request() && !usb_sd.is_active()) {
             char wav_dir[384] = {};
-            char wav_path[448] = {};
             if (sd_root && sd_root[0]) {
-                snprintf(wav_dir, sizeof(wav_dir), "%s/MPC-Sample/Samples/MPC-Method", sd_root);
-                ensure_dir(wav_dir);
-                snprintf(wav_path, sizeof(wav_path), "%s/mpc_method_mix.wav", wav_dir);
+                int wn = snprintf(wav_dir, sizeof(wav_dir), "%s/MPC-Sample/Samples/MPC-Method", sd_root);
+                if (wn <= 0 || static_cast<size_t>(wn) >= sizeof(wav_dir)) wav_dir[0] = '\0';
             } else if (project_path && project_path[0]) {
-                snprintf(wav_path, sizeof(wav_path), "%s.wav", project_path);
+                mm::str_copy(wav_dir, sizeof(wav_dir), project_path);
+                char* slash = strrchr(wav_dir, '/');
+                if (!slash) mm::str_copy(wav_dir, sizeof(wav_dir), ".");
+                else if (slash == wav_dir) mm::str_copy(wav_dir, sizeof(wav_dir), "/");
+                else *slash = '\0';
             }
-            if (wav_path[0] && studio.export_mix_wav(wav_path)) {
-                studio.show_toast("Saved: /MPC-Sample/Samples/MPC-Method/", 2.2f);
+            if (wav_dir[0]) {
+                ensure_dir(wav_dir);
+                if (studio.export_stems_and_xpm(wav_dir)) {
+                    studio.show_toast("Exported WAV + 4 Stems + XPM!", 2.4f);
+                } else {
+                    studio.show_toast("Export failed (check SD card)", 1.8f);
+                }
             } else {
-                studio.show_toast("WAV export failed (check SD card)", 1.8f);
+                studio.show_toast("Export failed (no SD path)", 1.8f);
             }
             last_tick = now_sec();
         }

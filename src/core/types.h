@@ -17,9 +17,10 @@ constexpr int kNumSequences = 4;     // A, B, C, D
 constexpr int kSeqSteps2Bar = 32;
 constexpr int kSeqMaxSteps = 64;     // Up to 4 bars (16th-note resolution)
 constexpr int kPeakBins = 128;
-constexpr int kMaxLessons = 24;
-constexpr int kMaxUnits = 6;
+constexpr int kMaxLessons = 28;
+constexpr int kMaxUnits = 7;
 constexpr int kMaxCourses = 8;
+constexpr int kMaxSongSlots = 8;
 constexpr int kMaxStepLanes = 4;
 constexpr int kMaxPresets = 4;
 constexpr int kMaxUndo = 64;
@@ -91,11 +92,13 @@ enum class UsbSdStatus : uint8_t {
 enum class ConsoleMode : uint8_t {
     Seq = 0,           // Playground 4-track pattern & pocket view
     TimeCorrect = 1,   // SHIFT + P14: K1 Quantize, K2 Shift, K3 Swing
-    Sample = 2,        // SAMPLE: 2-page 3-knob sample & pad parameter view
+    Sample = 2,        // SAMPLE: 2-page 3-knob sample & pad parameter view + Resample Pad
     Mute = 3,          // MUTE: 4-tile track mute console
     KnobFx = 4,        // KNOB FX: Live studio filter + space curve
     SixteenLevels = 5, // 16 LEVELS: Scale-locked pitched instrument mode
     Chop = 6,          // CHOP: 4/8-slice waveform chop pads
+    SampleSelect = 7,  // SAMPLE SELECT: Read-only SD card WAV browser
+    Song = 8,          // SHIFT + P12: Song Mode sequence chain (A/B/C/D)
 };
 
 enum class WidgetKind : uint8_t {
@@ -113,6 +116,7 @@ enum class PadLabSub : uint8_t {
     ScalePads = 2,     // 3.1: D Minor Pentatonic / Dorian scale pads + mini keyboard
     ChordBuilder = 3,  // 3.2: 1-note -> Triad -> 7th -> Dm9 Rhodes chord builder
     ChopFlip = 4,      // 4.2: 4 or 8 slices of Soul Rhodes loop over live drums
+    DynamicsRolls = 5, // 6.1: Ghost vs Accent velocity, Hat Choke & NOTE REPEAT rolls + Aftertouch
 };
 
 enum class ShaperViz : uint8_t {
@@ -122,6 +126,8 @@ enum class ShaperViz : uint8_t {
     SpaceTail = 3,     // 2.3: Dotted-8th ping-pong Echo bars + Plate Reverb room halo
     WaveformTrim = 4,  // 4.1: Zoomed sample trim + Auto-Zero click safety audit
     PitchSync = 5,     // 4.3: Vinyl-style pitch-to-BPM bar length lock
+    MixFix = 6,        // 6.2: Hands-on "Fix This Broken Mix" (HPF mud / LPF harsh / Level)
+    ResampleLab = 7,   // 6.3: Akai 1.4 Resample/Flatten Pad live FX baking + Export walkthrough
 };
 
 enum TopBadgeBits : uint16_t {
@@ -246,7 +252,7 @@ struct LessonSpec {
 
 struct UnitDef {
     char title[28];
-    char subtitle[38];
+    char subtitle[48];
 };
 
 enum class UiTheme : uint8_t {
@@ -289,7 +295,7 @@ struct Rgb {
 
 struct PadParams {
     char name[16];
-    char sample_path[96];
+    char sample_path[256];
     uint32_t start_frame;
     uint32_t end_frame;   // 0 = full sample length
     float tune_semi;      // -24.0 .. +24.0

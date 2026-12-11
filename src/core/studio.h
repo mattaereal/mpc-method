@@ -7,6 +7,7 @@
 #include "dsp.h"
 #include "curriculum.h"
 #include "evaluator.h"
+#include "sd_browser.h"
 #include "widgets.h"
 
 namespace mm {
@@ -14,9 +15,15 @@ namespace mm {
 class Studio {
 public:
     void init();
+    void set_sd_root(const char* sd_root);
     bool load_course_from_dir(const char* course_dir);
     int scan_courses_dir(const char* courses_dir);
     bool switch_course_pack(int pack_idx);
+    bool load_sd_wav_to_pad(int pad_slot, const char* wav_path);
+    bool copy_sample_slot(int dst_slot, int src_slot);
+    bool resample_pad_with_fx(int pad_slot);
+    SdBrowser& sd_browser() { return sd_browser_; }
+    const SdBrowser& sd_browser() const { return sd_browser_; }
 
     // Hardware / Platform inputs (unchanged API for AC50 platform layer)
     void on_pad(int pad, uint8_t velocity, bool pressed);
@@ -41,7 +48,8 @@ public:
     bool consume_profile_dirty();
     bool save_active_project(const char* path) const;
     bool load_active_project(const char* path);
-    bool export_mix_wav(const char* path) const;
+    bool export_mix_wav(const char* path, int only_track = -1) const;
+    bool export_stems_and_xpm(const char* out_dir) const;
 
     // Platform coordination hooks for In-OS USB SD Card Access & WAV Export
     bool consume_usb_sd_enter();
@@ -144,6 +152,22 @@ public:
     float synth_attack_ms() const { return synth_attack_ms_; }
     float synth_decay_ms() const { return synth_decay_ms_; }
 
+    bool note_repeat_on() const { return note_repeat_on_; }
+    void set_note_repeat(bool on);
+    int note_repeat_div() const { return note_repeat_div_; } // 0=1/8, 1=1/16, 2=1/32
+    void cycle_note_repeat_div(int dir = 1);
+
+    // Song Mode chain (SHIFT+P12 in Playground)
+    bool song_mode_active() const { return song_mode_active_; }
+    void set_song_mode_active(bool on) { song_mode_active_ = on; song_play_idx_ = 0; }
+    int song_len() const { return song_len_; }
+    int song_cursor() const { return song_cursor_; }
+    int song_play_idx() const { return song_play_idx_; }
+    uint8_t song_slot(int i) const { return song_chain_[clampi(i, 0, kMaxSongSlots - 1)]; }
+    void set_song_cursor(int idx) { song_cursor_ = clampi(idx, 0, song_len_ - 1); }
+    void set_song_slot_seq(int idx, uint8_t seq_0_3);
+    void cycle_song_len();
+
     int active_seq_idx() const { return active_seq_; }
     void set_active_seq(int idx);
     const SequenceData& active_seq() const { return seqs_[active_seq_]; }
@@ -207,10 +231,15 @@ private:
     void begin_usb_sd_mode(ViewMode return_to);
     void snapshot_playground_state();
     void restore_playground_state();
+    void reload_custom_playground_samples();
+    void restore_course_kit_samples();
+    void save_course_progress(const char* cid, uint32_t mask);
+    uint32_t load_course_progress(const char* cid) const;
 
     CourseData course_;
     SampleStore samples_;
     DspEngine dsp_;
+    SdBrowser sd_browser_;
     UserProfile profile_;
     StudioReport report_;
 
@@ -226,11 +255,15 @@ private:
     // Dedicated Playground project buffer so Unit 1-5 lessons never corrupt autosave.mpm (fixes P0 #5!)
     SequenceData pg_seqs_[kNumSequences] = {};
     PadParams pg_pads_[kNumPads] = {};
+    bool pg_track_muted_[kNumTracks] = {};
     float pg_bpm_ = 90.0f;
     float pg_swing_ = 50.0f;
     QuantizeStrength pg_quant_ = QuantizeStrength::Half50;
     bool has_pg_project_ = false;
     bool in_playground_ctx_ = false;
+
+    struct CourseProg { char id[32]; uint32_t mask; };
+    CourseProg course_prog_[kMaxCourses] = {};
 
     uint8_t lesson_idx_ = 0;
     ViewMode view_ = ViewMode::Lesson;
@@ -284,6 +317,20 @@ private:
     bool erase_held_ = false;
     bool erase_used_ = false;
     bool erase_started_in_lesson_ = false;
+
+    // Live NOTE REPEAT + Poly-Aftertouch swelling
+    bool note_repeat_on_ = false;
+    int note_repeat_div_ = 1; // 0=1/8, 1=1/16, 2=1/32
+    uint16_t held_pads_mask_ = 0;
+    uint8_t held_pad_vel_[kNumPads] = {};
+    float nr_phase_ = 0.0f;
+
+    // Song Mode Chain (SHIFT+P12)
+    uint8_t song_chain_[kMaxSongSlots] = {0, 0, 1, 1, 0, 2, 1, 3};
+    int song_len_ = 4;
+    int song_cursor_ = 0;
+    int song_play_idx_ = 0;
+    bool song_mode_active_ = false;
 
     // Tap tempo
     float tap_times_[4] = {};

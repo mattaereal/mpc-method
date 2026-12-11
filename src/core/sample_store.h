@@ -37,7 +37,7 @@ public:
     void clear_all();
     void unload_slot(int slot);
 
-    static bool inspect_wav_header(const uint8_t* data, size_t size, WavHeaderInfo& out);
+    static bool inspect_wav_header(const uint8_t* data, size_t size, WavHeaderInfo& out, size_t total_file_bytes = 0);
 
     // Loads WAV from memory into slot (frees prior slot RAM immediately, resamples to 44.1 kHz cleanly).
     bool load_wav_memory(int slot, const uint8_t* data, size_t size);

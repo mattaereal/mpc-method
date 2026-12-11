@@ -68,6 +68,8 @@ void Studio::init() {
     }
     has_pg_project_ = false;
     in_playground_ctx_ = false;
+    for (int t = 0; t < kNumTracks; ++t) pg_track_muted_[t] = false;
+    memset(course_prog_, 0, sizeof(course_prog_));
 
     active_seq_ = 0;
     lesson_idx_ = 0;
@@ -109,6 +111,17 @@ void Studio::init() {
     erase_held_ = false;
     erase_used_ = false;
     erase_started_in_lesson_ = false;
+    note_repeat_on_ = false;
+    note_repeat_div_ = 1;
+    held_pads_mask_ = 0;
+    memset(held_pad_vel_, 0, sizeof(held_pad_vel_));
+    nr_phase_ = 0.0f;
+    song_chain_[0] = 0; song_chain_[1] = 0; song_chain_[2] = 1; song_chain_[3] = 1;
+    song_chain_[4] = 0; song_chain_[5] = 2; song_chain_[6] = 1; song_chain_[7] = 3;
+    song_len_ = 4;
+    song_cursor_ = 0;
+    song_play_idx_ = 0;
+    song_mode_active_ = false;
 
     tap_count_ = 0;
     last_tap_time_ = -10.0f;
@@ -153,6 +166,159 @@ void Studio::init() {
     boot_timer_ = 0.0f;
 }
 
+void Studio::set_sd_root(const char* sd_root) {
+    sd_browser_.set_root(sd_root);
+}
+
+bool Studio::load_sd_wav_to_pad(int pad_slot, const char* wav_path) {
+    if (pad_slot < 0 || pad_slot >= kNumPads || !wav_path || !wav_path[0]) return false;
+    if (strlen(wav_path) >= sizeof(pads_[pad_slot].sample_path)) {
+        show_toast("WAV path too long", 1.4f);
+        return false;
+    }
+    dsp_.begin_reload();
+    bool ok = samples_.load_wav_file(pad_slot, wav_path);
+    dsp_.end_reload();
+    if (!ok) {
+        show_toast("Could not load WAV (check format/size)", 1.6f);
+        return false;
+    }
+    const char* base = strrchr(wav_path, '/');
+    base = base ? (base + 1) : wav_path;
+    char stem[64];
+    str_copy(stem, sizeof(stem), base);
+    size_t n = strlen(stem);
+    if (n > 4 && strcasecmp(stem + n - 4, ".wav") == 0) stem[n - 4] = '\0';
+    char short_name[16];
+    str_copy(short_name, sizeof(short_name), stem);
+    str_copy(pads_[pad_slot].name, sizeof(pads_[pad_slot].name), short_name);
+    str_copy(pads_[pad_slot].sample_path, sizeof(pads_[pad_slot].sample_path), wav_path);
+    pads_[pad_slot].start_frame = 0;
+    pads_[pad_slot].end_frame = 0;
+    pads_[pad_slot].tune_semi = 0.0f;
+    pads_[pad_slot].attack_ms = 0.0f;
+    pads_[pad_slot].decay_ms = 0.0f;
+    if (in_playground_ctx_) pg_pads_[pad_slot] = pads_[pad_slot];
+    int flash_p = (layout() == PadLayout::Standard) ? pad_slot : -1;
+    trigger_slot_direct(pad_slot, 112, flash_p);
+    sync_knob_targets();
+    char msg[44];
+    snprintf(msg, sizeof(msg), "Loaded %s -> Pad %d!", short_name, pad_slot + 1);
+    show_toast(msg, 1.6f);
+    return true;
+}
+
+bool Studio::copy_sample_slot(int dst_slot, int src_slot) {
+    if (dst_slot < 0 || dst_slot >= kTotalSlots || src_slot < 0 || src_slot >= kTotalSlots) return false;
+    if (dst_slot == src_slot) return samples_.is_loaded(src_slot);
+    if (!samples_.is_loaded(src_slot)) return false;
+    const SampleBuffer& sb = samples_.slot(src_slot);
+    dsp_.begin_reload();
+    bool ok = samples_.load_pcm(dst_slot, sb.pcm.data(), sb.frames, sb.channels);
+    dsp_.end_reload();
+    if (ok) pads_[dst_slot] = pads_[src_slot];
+    return ok;
+}
+
+bool Studio::resample_pad_with_fx(int pad_slot) {
+    if (pad_slot < 0 || pad_slot >= kTotalSlots || !samples_.is_loaded(pad_slot)) return false;
+    const SampleBuffer& src = samples_.slot(pad_slot);
+    const PadParams& pm = pads_[pad_slot];
+
+    uint32_t sf = (pm.start_frame < src.frames) ? pm.start_frame : 0u;
+    uint32_t ef = (pm.end_frame > sf && pm.end_frame <= src.frames) ? pm.end_frame : src.frames;
+    float rate = semitones_to_rate(pm.tune_semi);
+    uint32_t body_frames = static_cast<uint32_t>(static_cast<float>(ef - sf) / (rate > 0.125f ? rate : 0.125f));
+    float safe_bpm = clampf(bpm_, 60.0f, 190.0f);
+    float dly_sec = (master_dly_ > 0.05f) ? (3.5f * 0.75f * (60.0f / safe_bpm)) : 0.0f;
+    float rev_sec = (master_rev_ > 0.18f) ? 1.10f : 0.0f;
+    float tail_sec = clampf(fmaxf(0.14f, fmaxf(dly_sec, rev_sec)), 0.14f, 3.5f);
+    uint32_t tail_frames = static_cast<uint32_t>(kSampleRate * tail_sec);
+    uint32_t total = body_frames + tail_frames;
+    if (total < 256u) total = 256u;
+    if (total > SampleStore::kMaxClipFrames) total = SampleStore::kMaxClipFrames;
+
+    std::unique_ptr<DspEngine> off(new DspEngine());
+    off->init(&samples_);
+    off->set_master_volume(1.0f);
+    off->set_master_fx(master_lpf_, master_reso_, master_hpf_, master_rev_, master_dly_, safe_bpm);
+    off->skip_startup_fade();
+    off->trigger_pad(pad_slot, pm, 1.0f, 1.0f);
+
+    std::vector<float> fl(total, 0.0f);
+    std::vector<float> fr(total, 0.0f);
+    constexpr uint32_t kBlk = 128;
+    for (uint32_t f = 0; f < total; f += kBlk) {
+        uint32_t n = (f + kBlk <= total) ? kBlk : (total - f);
+        off->render_f32(fl.data() + f, fr.data() + f, static_cast<int>(n));
+    }
+
+    // Safe peak normalization to -0.8 dBFS (0.91) + trailing silence trim
+    float pk = 0.0f;
+    uint32_t last_nz = 256u;
+    for (uint32_t i = 0; i < total; ++i) {
+        float a = fabsf_mm(fl[i]) > fabsf_mm(fr[i]) ? fabsf_mm(fl[i]) : fabsf_mm(fr[i]);
+        if (a > pk) pk = a;
+        if (a > 0.002f) last_nz = i + 1u;
+    }
+    if (pk < 1e-4f) return false;
+    uint32_t out_frames = (last_nz + 256u < total) ? (last_nz + 256u) : total;
+    float norm_g = (pk > 0.02f) ? clampf(0.91f / pk, 0.25f, 3.0f) : 1.0f;
+    std::vector<int16_t> pcm(static_cast<size_t>(out_frames) * 2u);
+    for (uint32_t i = 0; i < out_frames; ++i) {
+        float l = clampf(fl[i] * norm_g, -1.0f, 1.0f);
+        float r = clampf(fr[i] * norm_g, -1.0f, 1.0f);
+        if (i + 88u >= out_frames) {
+            float t = static_cast<float>(out_frames - 1u - i) / 88.0f;
+            l *= t; r *= t;
+        }
+        pcm[i * 2u + 0u] = static_cast<int16_t>(l * 32767.0f);
+        pcm[i * 2u + 1u] = static_cast<int16_t>(r * 32767.0f);
+    }
+
+    dsp_.begin_reload();
+    bool ok = samples_.load_pcm(pad_slot, pcm.data(), out_frames, 2);
+    dsp_.end_reload();
+    if (!ok) return false;
+
+    pads_[pad_slot].start_frame = 0;
+    pads_[pad_slot].end_frame = 0;
+    pads_[pad_slot].tune_semi = 0.0f;
+    pads_[pad_slot].attack_ms = 0.0f;
+    pads_[pad_slot].decay_ms = 0.0f;
+    pads_[pad_slot].lpf_norm = 1.0f;
+    pads_[pad_slot].hpf_norm = 0.0f;
+    reset_master_fx_neutral();
+    sync_knob_targets();
+    return true;
+}
+
+void Studio::set_note_repeat(bool on) {
+    note_repeat_on_ = on;
+    nr_phase_ = 0.0f;
+}
+
+void Studio::cycle_note_repeat_div(int dir) {
+    note_repeat_div_ = (note_repeat_div_ + (dir >= 0 ? 1 : 2)) % 3;
+    static const char* kDivs[3] = {"Note Repeat: 1/8", "Note Repeat: 1/16", "Note Repeat: 1/32"};
+    show_toast(kDivs[note_repeat_div_], 1.1f);
+}
+
+void Studio::set_song_slot_seq(int idx, uint8_t seq_0_3) {
+    if (idx < 0 || idx >= kMaxSongSlots) return;
+    song_chain_[idx] = seq_0_3 & 3u;
+}
+
+void Studio::cycle_song_len() {
+    int next = 4;
+    if (song_len_ == 2) next = 4;
+    else if (song_len_ == 4) next = 8;
+    else next = 2;
+    song_len_ = next;
+    if (song_cursor_ >= song_len_) song_cursor_ = song_len_ - 1;
+    if (song_play_idx_ >= song_len_) song_play_idx_ = 0;
+}
+
 bool Studio::load_course_from_dir(const char* course_dir) {
     if (!course_dir || !course_dir[0]) return false;
     dsp_.begin_reload();
@@ -167,12 +333,13 @@ bool Studio::load_course_from_dir(const char* course_dir) {
         load_builtin_course(course_);
     }
 
+    samples_.clear_all();
     int loaded = load_course_samples(course_, course_dir, samples_);
     char prov[384];
     snprintf(prov, sizeof(prov), "%s/PROVENANCE.csv", course_dir);
     load_provenance_csv(prov, course_);
 
-    // Preserve user Playground pad edits on live USB-SD reload (fixes P1 #3!)
+    // Preserve user Playground pad edits & custom SD WAVs on live USB-SD reload!
     int start_s = in_playground_ctx_ ? kNumPads : 0;
     for (int s = start_s; s < kTotalSlots; ++s) pads_[s] = course_.kit[s];
     if (!has_pg_project_ && !in_playground_ctx_) {
@@ -180,9 +347,35 @@ bool Studio::load_course_from_dir(const char* course_dir) {
     }
     str_copy(profile_.active_course, sizeof(profile_.active_course), course_.id);
     dsp_.end_reload();
+    if (in_playground_ctx_) reload_custom_playground_samples();
 
     if (lesson_idx_ >= course_.lesson_count) lesson_idx_ = 0;
     return loaded > 0;
+}
+
+void Studio::save_course_progress(const char* cid, uint32_t mask) {
+    if (!cid || !cid[0]) return;
+    for (int i = 0; i < kMaxCourses; ++i) {
+        if (strcmp(course_prog_[i].id, cid) == 0) {
+            course_prog_[i].mask = mask;
+            return;
+        }
+    }
+    for (int i = 0; i < kMaxCourses; ++i) {
+        if (!course_prog_[i].id[0]) {
+            str_copy(course_prog_[i].id, sizeof(course_prog_[i].id), cid);
+            course_prog_[i].mask = mask;
+            return;
+        }
+    }
+}
+
+uint32_t Studio::load_course_progress(const char* cid) const {
+    if (!cid || !cid[0]) return 0u;
+    for (int i = 0; i < kMaxCourses; ++i) {
+        if (strcmp(course_prog_[i].id, cid) == 0) return course_prog_[i].mask;
+    }
+    return 0u;
 }
 
 int Studio::scan_courses_dir(const char* courses_dir) {
@@ -200,8 +393,10 @@ int Studio::scan_courses_dir(const char* courses_dir) {
 bool Studio::switch_course_pack(int pack_idx) {
     if (course_pack_count_ <= 0) return false;
     pack_idx = ((pack_idx % course_pack_count_) + course_pack_count_) % course_pack_count_;
+    save_course_progress(course_.id, profile_.completed_mask);
     active_course_pack_idx_ = pack_idx;
     if (!load_course_from_dir(course_packs_[pack_idx].dir)) return false;
+    profile_.completed_mask = load_course_progress(course_.id);
     select_lesson(0);
     profile_dirty_ = true;
     char msg[48];
@@ -219,6 +414,7 @@ void Studio::show_toast(const char* msg, float dur) {
 void Studio::snapshot_playground_state() {
     for (int i = 0; i < kNumSequences; ++i) pg_seqs_[i] = seqs_[i];
     for (int p = 0; p < kNumPads; ++p) pg_pads_[p] = pads_[p];
+    for (int t = 0; t < kNumTracks; ++t) pg_track_muted_[t] = track_muted_[t];
     pg_bpm_ = bpm_;
     pg_swing_ = swing_pct_;
     pg_quant_ = quant_strength_;
@@ -229,9 +425,34 @@ void Studio::restore_playground_state() {
     if (!has_pg_project_) return;
     for (int i = 0; i < kNumSequences; ++i) seqs_[i] = pg_seqs_[i];
     for (int p = 0; p < kNumPads; ++p) pads_[p] = pg_pads_[p];
+    for (int t = 0; t < kNumTracks; ++t) track_muted_[t] = pg_track_muted_[t];
     bpm_ = clampf(pg_bpm_, 60.0f, 190.0f);
     swing_pct_ = clampf(pg_swing_, 50.0f, 68.0f);
     quant_strength_ = pg_quant_;
+    reload_custom_playground_samples();
+}
+
+void Studio::reload_custom_playground_samples() {
+    for (int p = 0; p < kNumPads; ++p) {
+        if (pads_[p].sample_path[0] == '/') {
+            dsp_.begin_reload();
+            samples_.load_wav_file(p, pads_[p].sample_path);
+            dsp_.end_reload();
+        }
+    }
+}
+
+void Studio::restore_course_kit_samples() {
+    if (!active_course_dir_[0]) return;
+    for (int p = 0; p < kNumPads; ++p) {
+        if (pg_pads_[p].sample_path[0] == '/' && course_.kit[p].sample_path[0]) {
+            char full[384];
+            snprintf(full, sizeof(full), "%s/%s", active_course_dir_, course_.kit[p].sample_path);
+            dsp_.begin_reload();
+            samples_.load_wav_file(p, full);
+            dsp_.end_reload();
+        }
+    }
 }
 
 int Studio::physical_to_kit_slot(int pad) const {
@@ -704,6 +925,15 @@ void Studio::handle_tap_tempo() {
 void Studio::active_chrome(ChromeSpec& out) const {
     const LessonSpec& l = active_lesson();
     out = l.chrome;
+    if (l.widget == WidgetKind::SoundShaper && l.shaper_viz == ShaperViz::MixFix) {
+        out.knob_count = 1;
+        if (wstate_.mix_round == 0) out.knobs[0] = {KnobParam::MasterHpf, "HPF Mud"};
+        else if (wstate_.mix_round == 1) out.knobs[0] = {KnobParam::MasterLpf, "LPF Tone"};
+        else out.knobs[0] = {KnobParam::PadLevel, "Snare Lvl"};
+        str_copy(out.softkeys[1], sizeof(out.softkeys[1]),
+                 wstate_.mix_hearing_pro ? "B2: Your Mix" : "B2: Pro Fix");
+        return;
+    }
     if (l.widget != WidgetKind::Playground) return;
 
     // Compact 3-knob labels guarantee zero clipping at 97px column width (fixes P2 #19!)
@@ -754,6 +984,16 @@ void Studio::active_chrome(ChromeSpec& out) const {
         str_copy(out.softkeys[0], sizeof(out.softkeys[0]), "B1: Seq");
         str_copy(out.softkeys[1], sizeof(out.softkeys[1]), "B2: Preset");
         str_copy(out.softkeys[2], sizeof(out.softkeys[2]), "B3: Groove");
+    } else if (console_mode_ == ConsoleMode::SampleSelect) {
+        out.knob_count = 0;
+        str_copy(out.softkeys[0], sizeof(out.softkeys[0]), "B1: Seq");
+        str_copy(out.softkeys[1], sizeof(out.softkeys[1]), "B2: Up Dir");
+        str_copy(out.softkeys[2], sizeof(out.softkeys[2]), "B3: Load");
+    } else if (console_mode_ == ConsoleMode::Song) {
+        out.knob_count = 0;
+        str_copy(out.softkeys[0], sizeof(out.softkeys[0]), "B1: Seq");
+        str_copy(out.softkeys[1], sizeof(out.softkeys[1]), "B2: Length");
+        str_copy(out.softkeys[2], sizeof(out.softkeys[2]), song_mode_active_ ? "B3: Stop Song" : "B3: Play Song");
     } else { // Mute
         out.knob_count = 0;
         str_copy(out.softkeys[0], sizeof(out.softkeys[0]), "B1: Seq");
@@ -998,9 +1238,14 @@ void Studio::select_lesson(uint8_t idx) {
     const LessonSpec& l = course_.lessons[idx];
     bool entering_pg = (l.widget == WidgetKind::Playground);
 
-    // Always clear transient recording / micro-shift / out-of-range pad selection on lesson switch (P1 #3)
+    // Always clear transient recording / micro-shift / note-repeat / song-mode / track mutes on switch
+    bool was_pg = in_playground_ctx_;
     recording_ = false;
     micro_shift_ms_ = 0;
+    note_repeat_on_ = false;
+    held_pads_mask_ = 0;
+    song_mode_active_ = false;
+    for (int t = 0; t < kNumTracks; ++t) track_muted_[t] = false;
 
     if (entering_pg) {
         in_playground_ctx_ = true;
@@ -1020,10 +1265,10 @@ void Studio::select_lesson(uint8_t idx) {
         }
     } else {
         in_playground_ctx_ = false;
+        if (was_pg) restore_course_kit_samples();
         active_seq_ = 0;
         selected_pad_ = 0;
         for (int s = 0; s < kTotalSlots; ++s) pads_[s] = course_.kit[s];
-        for (int t = 0; t < kNumTracks; ++t) track_muted_[t] = false;
         if (!l.carry_pattern && l.default_bpm > 40.0f) {
             bpm_ = l.default_bpm;
         } else if (bpm_ < 60.0f || bpm_ > 190.0f) {
@@ -1204,9 +1449,9 @@ void Studio::activate_settings_row(int dir) {
         case 4: // USB SD Card Access
             begin_usb_sd_mode(settings_return_view_);
             break;
-        case 5: // Export Mix WAV
+        case 5: // Export Mix, Stems & XPM
             export_wav_req_ = true;
-            show_toast("Exporting Stereo 44.1k WAV...", 1.5f);
+            show_toast("Exporting WAV, Stems & XPM...", 1.6f);
             dsp_.trigger_click(true, 0.28f);
             break;
         case 6: // Reset Progress (2x confirm)
@@ -1248,6 +1493,7 @@ void Studio::on_pad(int pad, uint8_t velocity, bool pressed) {
     if (pad < 0 || pad >= kNumPads) return;
 
     if (!pressed) {
+        held_pads_mask_ &= static_cast<uint16_t>(~(1u << pad));
         release_synth_tag(100 + pad);
         if (view_ == ViewMode::Lesson && active_widget_) {
             WidgetContext ctx{*this, active_lesson(), wstate_};
@@ -1322,12 +1568,33 @@ void Studio::on_pad(int pad, uint8_t velocity, bool pressed) {
                 show_toast(q == 0 ? "Snap: OFF" : (q == 1 ? "Snap: 50%" : "Snap: 100%"), 1.2f);
                 return;
             }
+            if (pad == 10 && active_lesson().widget == WidgetKind::Playground) {
+                if (resample_pad_with_fx(selected_pad_)) {
+                    int fp = (layout() == PadLayout::Standard) ? selected_pad_ : -1;
+                    trigger_slot_direct(selected_pad_, 112, fp);
+                    show_toast("1.4 Resample: Flattened Pad FX!", 1.5f);
+                }
+                return;
+            }
+            if (pad == 11 && active_lesson().widget == WidgetKind::Playground) {
+                ConsoleMode nxt = (console_mode_ == ConsoleMode::Song) ? ConsoleMode::Seq : ConsoleMode::Song;
+                set_console_mode(nxt);
+                show_toast(nxt == ConsoleMode::Song ? "Song Mode (SHIFT+P12)" : "Back to Seq", 1.3f);
+                return;
+            }
             if (pad == 13 && active_lesson().widget == WidgetKind::Playground) {
-                set_console_mode(console_mode_ == ConsoleMode::TimeCorrect ? ConsoleMode::Seq : ConsoleMode::TimeCorrect);
-                show_toast("Time Correct (SHIFT+P14)", 1.3f);
+                ConsoleMode nxt = (console_mode_ == ConsoleMode::TimeCorrect) ? ConsoleMode::Seq : ConsoleMode::TimeCorrect;
+                set_console_mode(nxt);
+                show_toast(nxt == ConsoleMode::TimeCorrect ? "Time Correct (SHIFT+P14)" : "Back to Seq", 1.3f);
                 return;
             }
         }
+    }
+
+    // Track held pads ONLY for real playable Lesson pads (never SHIFT+Pad shortcuts or modals!)
+    if (!shift_held_) {
+        held_pads_mask_ |= static_cast<uint16_t>(1u << pad);
+        held_pad_vel_[pad] = clampi(velocity, 16, 127);
     }
 
     if (active_widget_) {
@@ -1337,8 +1604,14 @@ void Studio::on_pad(int pad, uint8_t velocity, bool pressed) {
 }
 
 void Studio::on_aftertouch(int pad, uint8_t pressure) {
-    (void)pad;
-    (void)pressure;
+    // Live Poly-Aftertouch velocity modulation during NOTE REPEAT rolls!
+    if (pad >= 0 && pad < kNumPads) {
+        held_pad_vel_[pad] = clampi(pressure, 20, 127);
+    } else if (pad == -1) {
+        for (int i = 0; i < kNumPads; ++i) {
+            if (held_pads_mask_ & (1u << i)) held_pad_vel_[i] = clampi(pressure, 20, 127);
+        }
+    }
 }
 
 void Studio::on_button(Button btn, bool pressed) {
@@ -1540,7 +1813,10 @@ void Studio::on_button(Button btn, bool pressed) {
     }
 
     if (btn == Button::WheelPush &&
-        !(l.widget == WidgetKind::Playground && console_mode_ == ConsoleMode::Sample)) {
+        !(l.widget == WidgetKind::Playground &&
+          (console_mode_ == ConsoleMode::Sample ||
+           console_mode_ == ConsoleMode::SampleSelect ||
+           console_mode_ == ConsoleMode::Song))) {
         open_view(ViewMode::WhyCard);
         return;
     }
@@ -1725,6 +2001,35 @@ void Studio::tick(float dt) {
         active_widget_->on_tick(ctx, dt);
     }
 
+    // Real-time BPM-synced NOTE REPEAT with Poly-Aftertouch velocity swells!
+    if (note_repeat_on_ && held_pads_mask_ != 0 && view_ == ViewMode::Lesson) {
+        static const float kDivMult[3] = {2.0f, 4.0f, 8.0f}; // 1/8, 1/16, 1/32
+        float rate_hz = (bpm_ / 60.0f) * kDivMult[clampi(note_repeat_div_, 0, 2)];
+        nr_phase_ += dt * rate_hz;
+        if (nr_phase_ >= 1.0f) {
+            nr_phase_ -= floorf(nr_phase_);
+            const LessonSpec& cur_l = active_lesson();
+            for (int p = 0; p < kNumPads; ++p) {
+                if ((held_pads_mask_ & (1u << p)) == 0) continue;
+                uint8_t v = held_pad_vel_[p] ? held_pad_vel_[p] : 96;
+                if (cur_l.widget == WidgetKind::Playground) {
+                    if (console_mode_ == ConsoleMode::Seq ||
+                        console_mode_ == ConsoleMode::KnobFx ||
+                        console_mode_ == ConsoleMode::Sample) {
+                        trigger_kit_pad(p, v, true);
+                    }
+                } else if (cur_l.widget == WidgetKind::PadLab &&
+                           cur_l.pad_lab_sub == PadLabSub::DynamicsRolls && p < 4) {
+                    trigger_slot_direct(cur_l.lab_pads[p], v, p);
+                    wstate_.dyn_used_repeat = true;
+                    wstate_.last_vel_hit = v;
+                }
+            }
+        }
+    } else {
+        nr_phase_ = 0.0f;
+    }
+
     if (!playing_) return;
 
     const LessonSpec& l = active_lesson();
@@ -1734,9 +2039,9 @@ void Studio::tick(float dt) {
         return;
     }
 
-    const SequenceData& seq = seqs_[active_seq_];
-    const int sc = (l.widget == WidgetKind::StepGrid) ? 16 : clampi(seq.step_count, 16, kSeqMaxSteps);
-    const float loop_beats = static_cast<float>(sc) * 0.25f;
+    const int prev_seq_idx = active_seq_;
+    const int prev_sc = (l.widget == WidgetKind::StepGrid) ? 16 : clampi(seqs_[prev_seq_idx].step_count, 16, kSeqMaxSteps);
+    const float prev_loop_beats = static_cast<float>(prev_sc) * 0.25f;
     const float bps = bpm_ / 60.0f;
 
     float prev_beat_raw = song_beat_;
@@ -1744,8 +2049,21 @@ void Studio::tick(float dt) {
 
     // Detect crossing out of count-in (< 0 -> >= 0) cleanly!
     bool crossed_from_count_in = (prev_beat_raw < 0.0f && next_beat_raw >= 0.0f);
-    bool wrapped = (next_beat_raw >= loop_beats);
-    song_beat_ = wrapped ? (next_beat_raw - loop_beats) : next_beat_raw;
+    bool wrapped = (next_beat_raw >= prev_loop_beats);
+    song_beat_ = wrapped ? (next_beat_raw - prev_loop_beats) : next_beat_raw;
+
+    // Song Mode auto-chain: advance cleanly to the next Sequence in song_chain_ on loop wrap!
+    bool song_switched = false;
+    if (wrapped && song_mode_active_ && l.widget == WidgetKind::Playground && song_len_ > 0) {
+        song_play_idx_ = (song_play_idx_ + 1) % song_len_;
+        active_seq_ = song_chain_[song_play_idx_] & 3u;
+        song_switched = true;
+    }
+
+    const SequenceData& seq = seqs_[active_seq_];
+    const int sc = (l.widget == WidgetKind::StepGrid) ? 16 : clampi(seq.step_count, 16, kSeqMaxSteps);
+    const float loop_beats = static_cast<float>(sc) * 0.25f;
+    if (song_beat_ >= loop_beats) song_beat_ = fmodf(song_beat_, loop_beats);
 
     // Metronome click during count-in or live recording / Playground
     int cur_int_beat = static_cast<int>(floorf(song_beat_));
@@ -1782,24 +2100,47 @@ void Studio::tick(float dt) {
         }
     }
 
-    // Continuous shifted-beat interval evaluation (fixes P0 #1 positive micro_shift_ms_ explosion & wrap drops!)
+    // Continuous shifted-beat interval evaluation (handles Song Mode sequence transitions cleanly!)
     const float swing_frac = clampf(swing_pct_, 50.0f, 68.0f) * 0.01f;
     const float shift_beats = (static_cast<float>(micro_shift_ms_) * 0.001f) * bps;
     const bool use_mutes = (l.widget == WidgetKind::Playground || l.widget == WidgetKind::ArrangeSlots);
 
-    auto wrap_beat = [&](float b) {
-        while (b < 0.0f) b += loop_beats;
-        while (b >= loop_beats) b -= loop_beats;
+    auto wrap_beat_len = [](float b, float lb) {
+        while (b < 0.0f) b += lb;
+        while (b >= lb) b -= lb;
         return b;
     };
 
-    float win_start_unwrapped = (crossed_from_count_in || seq_just_started_) ? 0.0f : prev_beat_raw;
-    float win_end_unwrapped = next_beat_raw;
-    bool inclusive_start = (crossed_from_count_in || seq_just_started_);
+    if (song_switched) {
+        // Fire any final tail notes strictly before wrap on outgoing sequence, then start incoming at [0..song_beat_]
+        float old_lo = prev_beat_raw - shift_beats;
+        if (old_lo >= 0.0f && old_lo < prev_loop_beats) {
+            const SequenceData& pseq = seqs_[prev_seq_idx];
+            for (int s = 0; s < prev_sc; ++s) {
+                float base_b = static_cast<float>(s / 2) * 0.5f + ((s & 1) ? swing_frac * 0.5f : 0.0f);
+                for (int tr = 0; tr < kNumTracks; ++tr) {
+                    if (use_mutes && track_muted_[tr]) continue;
+                    const StepCell& cell = pseq.tracks[tr][s];
+                    if (cell.pad_mask == 0) continue;
+                    float nb = base_b + (static_cast<float>(cell.micro_ms) * 0.001f) * bps;
+                    if (nb > old_lo && nb < prev_loop_beats) {
+                        float vf = clampf(static_cast<float>(cell.vel ? cell.vel : 104) / 127.0f, 0.05f, 1.0f);
+                        for (int pad_s = 0; pad_s < kNumPads; ++pad_s) {
+                            if (cell.pad_mask & (1u << pad_s)) trigger_step_slot(dsp_, s, pad_s, vf, l.bass_follow_chords);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    float win_start_unwrapped = (crossed_from_count_in || seq_just_started_ || song_switched) ? 0.0f : prev_beat_raw;
+    float win_end_unwrapped = song_switched ? song_beat_ : next_beat_raw;
+    bool inclusive_start = (crossed_from_count_in || seq_just_started_ || song_switched);
     seq_just_started_ = false;
 
-    float ev_lo = wrap_beat(win_start_unwrapped - shift_beats);
-    float ev_hi = wrap_beat(win_end_unwrapped - shift_beats);
+    float ev_lo = wrap_beat_len(win_start_unwrapped - shift_beats, loop_beats);
+    float ev_hi = wrap_beat_len(win_end_unwrapped - shift_beats, loop_beats);
     float ev_span = win_end_unwrapped - win_start_unwrapped;
     bool span_wraps = (ev_hi < ev_lo) && (ev_span > 0.0f);
 
@@ -1825,7 +2166,7 @@ void Studio::tick(float dt) {
             if (use_mutes && track_muted_[tr]) continue;
             const StepCell& cell = seq.tracks[tr][s];
             if (cell.pad_mask == 0) continue;
-            float nb = wrap_beat(base_b + (static_cast<float>(cell.micro_ms) * 0.001f) * bps);
+            float nb = wrap_beat_len(base_b + (static_cast<float>(cell.micro_ms) * 0.001f) * bps, loop_beats);
             bool hit = false;
             if (span_wraps) {
                 hit = inclusive_start ? (nb >= ev_lo || nb <= ev_hi) : (nb > ev_lo || nb <= ev_hi);
@@ -1969,7 +2310,7 @@ bool Studio::load_active_project(const char* path) {
     return true;
 }
 
-bool Studio::export_mix_wav(const char* path) const {
+bool Studio::export_mix_wav(const char* path, int only_track) const {
     const SequenceData& seq = in_playground_ctx_ ? seqs_[active_seq_]
                             : (has_pg_project_ ? pg_seqs_[0] : seqs_[active_seq_]);
     const float use_bpm = in_playground_ctx_ ? bpm_ : (has_pg_project_ ? pg_bpm_ : bpm_);
@@ -1988,7 +2329,7 @@ bool Studio::export_mix_wav(const char* path) const {
     } else {
         off->set_master_fx(1.0f, 0.14f, 0.0f, 0.12f, 0.0f, use_bpm);
     }
-    off->skip_startup_fade(); // Preserve Beat 1 transient cleanly!
+    off->skip_startup_fade();
 
     std::vector<float> out_l(total_frames, 0.0f);
     std::vector<float> out_r(total_frames, 0.0f);
@@ -2012,7 +2353,8 @@ bool Studio::export_mix_wav(const char* path) const {
             for (int s = 0; s < sc; ++s) {
                 float base_b = static_cast<float>(s / 2) * 0.5f + ((s & 1) ? swing_frac * 0.5f : 0.0f);
                 for (int tr = 0; tr < kNumTracks; ++tr) {
-                    if (in_playground_ctx_ && track_muted_[tr]) continue;
+                    if (only_track >= 0 && tr != only_track) continue;
+                    if (only_track < 0 && in_playground_ctx_ && track_muted_[tr]) continue;
                     const StepCell& cell = seq.tracks[tr][s];
                     if (!cell.pad_mask) continue;
                     float nb = wrap_b(base_b + (static_cast<float>(cell.micro_ms) * 0.001f) * bps);
@@ -2034,6 +2376,59 @@ bool Studio::export_mix_wav(const char* path) const {
         off->render_f32(out_l.data() + f, out_r.data() + f, static_cast<int>(n));
     }
     return write_wav_file_stereo(path, out_l.data(), out_r.data(), total_frames);
+}
+
+bool Studio::export_stems_and_xpm(const char* out_dir) const {
+    if (!out_dir || !out_dir[0]) return false;
+    char p[512];
+    snprintf(p, sizeof(p), "%s/mpc_method_mix.wav", out_dir);
+    bool ok = export_mix_wav(p, -1);
+
+    static const char* kStemNames[4] = {"stem_drums.wav", "stem_chords.wav", "stem_bass.wav", "stem_perc.wav"};
+    for (int tr = 0; tr < kNumTracks; ++tr) {
+        snprintf(p, sizeof(p), "%s/%s", out_dir, kStemNames[tr]);
+        ok = export_mix_wav(p, tr) && ok;
+    }
+
+    // Export self-contained kit WAVs alongside MPC-Method-Kit.xpm (preserves custom SD WAVs & 1.4 Flattened FX!)
+    const PadParams* src_pads = (in_playground_ctx_ || !has_pg_project_) ? pads_ : pg_pads_;
+    PadParams xpm_pads[kNumPads];
+    for (int i = 0; i < kNumPads; ++i) {
+        xpm_pads[i] = src_pads[i];
+        char safe[20] = {};
+        size_t w = 0;
+        for (size_t j = 0; src_pads[i].name[j] && w + 1 < sizeof(safe); ++j) {
+            char ch = src_pads[i].name[j];
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) {
+                safe[w++] = ch;
+            } else if (ch == ' ' || ch == '-' || ch == '_') {
+                safe[w++] = '_';
+            }
+        }
+        if (!safe[0]) str_copy(safe, sizeof(safe), "pad");
+        char fname[40];
+        snprintf(fname, sizeof(fname), "pad%02d_%s.wav", i + 1, safe);
+        str_copy(xpm_pads[i].sample_path, sizeof(xpm_pads[i].sample_path), fname);
+        if (samples_.is_loaded(i)) {
+            const SampleBuffer& sb = samples_.slot(i);
+            std::vector<float> fl(sb.frames), fr(sb.frames);
+            for (uint32_t f = 0; f < sb.frames; ++f) {
+                if (sb.channels == 2) {
+                    fl[f] = static_cast<float>(sb.pcm[f * 2u + 0u]) * (1.0f / 32768.0f);
+                    fr[f] = static_cast<float>(sb.pcm[f * 2u + 1u]) * (1.0f / 32768.0f);
+                } else {
+                    float v = static_cast<float>(sb.pcm[f]) * (1.0f / 32768.0f);
+                    fl[f] = v; fr[f] = v;
+                }
+            }
+            snprintf(p, sizeof(p), "%s/%s", out_dir, fname);
+            ok = write_wav_file_stereo(p, fl.data(), fr.data(), sb.frames) && ok;
+        }
+    }
+
+    snprintf(p, sizeof(p), "%s/MPC-Method-Kit.xpm", out_dir);
+    ok = write_xpm_program_file(p, "MPC-Method-Kit", xpm_pads) && ok;
+    return ok;
 }
 
 } // namespace mm

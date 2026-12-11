@@ -33,6 +33,7 @@
     { "title": "3. Notes & Bass",  "subtitle": "Scales, Chords, Bass Lock & Ear Check" },
     { "title": "4. Sample & Chop", "subtitle": "Trim Zero-Cross, Loop Chops & Pitch Sync" },
     { "title": "5. Song & Drops",  "subtitle": "Sequences A/B & Live Performance Drops" },
+    { "title": "6. Pro Craft",     "subtitle": "Ghosts, Note Repeat, Mix Fix & 1.4 Resample" },
     { "title": "MPC Playground",   "subtitle": "Full 4-Track MPC 1.4 Workstation" }
   ],
   "lessons": [
@@ -414,21 +415,74 @@
       "widget": "ArrangeSlots",
       "arrange_mode": 1,
       "bpm": 94,
-      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop", "Mute"], "knobs": [{ "param": "MasterLpf", "label": "Filter" }, { "param": "MasterDelay", "label": "Echo" }], "softkeys": ["B1: Topics", "B2: Reset FX", "B3: Studio >"] },
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop", "Mute"], "knobs": [{ "param": "MasterLpf", "label": "Filter" }, { "param": "MasterDelay", "label": "Echo" }], "softkeys": ["B1: Topics", "B2: Reset FX", "B3: Next >"] },
       "goal": { "kind": "ArrangeDrop", "min_hits": 3 }
     },
     {
-      "id": "mpc-playground",
+      "id": "u6-01-dynamics-rolls",
       "unit": 5,
+      "code": "6.1",
+      "title": "Ghosts & Rolls",
+      "prompt": "Tap P2 soft+hard, choke P4->P3, hold NOTE REPEAT + P3!",
+      "why": "Human drummers never hit every note at 100% volume. Quiet ghost snares between loud backbeats create pocket. Closed Hat (P3) chokes Open Hat (P4) just like a real foot pedal. Press NOTE REPEAT (or B2) and hold Pad 3 for synced 1/8, 1/16, or 1/32 trap rolls, using finger pressure to swell volume!",
+      "widget": "PadLab",
+      "pad_lab_sub": "DynamicsRolls",
+      "bpm": 96,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop", "NoteRepeat", "Minus", "Plus"], "softkeys": ["B1: Topics", "B2: Repeat Rate", "B3: Next >"] },
+      "goal": { "kind": "TapPads", "min_hits": 3 },
+      "lab_pads": [
+        { "slot": 0, "caption": "Kick" },
+        { "slot": 1, "caption": "Snare (Ghost)" },
+        { "slot": 2, "caption": "Cl Hat (Choke)" },
+        { "slot": 6, "caption": "Open Hat" }
+      ]
+    },
+    {
+      "id": "u6-02-fix-broken-mix",
+      "unit": 5,
+      "code": "6.2",
+      "title": "Fix This Broken Mix",
+      "prompt": "Fix 3 real mix flaws! Turn K1, B2 = Pro Ref, Wheel = Round.",
+      "why": "Good mixing fixes clashes before adding effects. Round 1 has muddy low-end fighting the Kick: raise K1 High-Pass to carve room. Round 2 has a harsh buzzy synth: lower K1 Low-Pass until warm. Round 3 has a quiet buried Snare: balance K1 Level cleanly. Press B2 anytime to compare against the Pro Fix!",
+      "widget": "SoundShaper",
+      "shaper_viz": "MixFix",
+      "bpm": 92,
+      "init_p1": 0.0,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop"], "knobs": [{ "param": "MasterHpf", "label": "Mix Fix" }], "softkeys": ["B1: Topics", "B2: Pro Fix A/B", "B3: Next >"] },
+      "goal": { "kind": "MoveParam", "min_delta": 0.25 },
+      "shaper_presets": [
+        { "name": "1. Muddy Bass (HPF)", "p1": 0.36, "p2": 0.0 },
+        { "name": "2. Harsh Top (LPF)",  "p1": 0.48, "p2": 0.0 },
+        { "name": "3. Buried Snare",     "p1": 0.82, "p2": 0.0 }
+      ]
+    },
+    {
+      "id": "u6-03-resample-export",
+      "unit": 5,
+      "code": "6.3",
+      "title": "1.4 Resample & Export",
+      "prompt": "Dial K1 Filter + K2 Echo, press B2 to Flatten into Pad 4!",
+      "why": "Stock Akai 1.4 gives one Knob FX per pad, so pros use Resample/Flatten Pad to print Filter or Echo straight into a fresh audio waveform, freeing the FX slot to stack a second effect! Dial K1 Cutoff and K2 Echo, press B2 Flatten Pad to print live, then explore full WAV, Stems & XPM export in Settings.",
+      "widget": "SoundShaper",
+      "shaper_viz": "ResampleLab",
+      "bpm": 90,
+      "init_p1": 0.56,
+      "init_p2": 0.42,
+      "chrome": { "top_badges": ["Title"], "buttons": ["Play", "Stop"], "knobs": [{ "param": "MasterLpf", "label": "Cutoff" }, { "param": "MasterDelay", "label": "Echo" }], "softkeys": ["B1: Topics", "B2: Flatten Pad", "B3: Studio >"] },
+      "goal": { "kind": "MoveParam", "min_delta": 0.10 }
+    },
+    {
+      "id": "mpc-playground",
+      "unit": 6,
       "code": "FREE",
       "title": "MPC Playground",
-      "prompt": "Full 4-track MPC 1.4 studio: SEQ, SAMPLE, MUTE, FX, 16LVL, CHOP.",
-      "why": "Everything you learned works together here. All 16 pads, 4 tracks (Drums, Chords, Bass, Perc), 4 Sequences (A-D via SEQ), live SEQ REC, Step Cursor ERASE (-/+), SHIFT+P14 Time Correct Swing, SAMPLE trim, MUTE deck, KNOB FX curve, 16 LEVELS scale mode, CHOP slicer, and WAV export in Settings!",
+      "prompt": "Full MPC 1.4: SEQ, SONG, SAMPLE, SD WAV, NOTE REPEAT, FX.",
+      "why": "Complete 4-track MPC 1.4 workstation: SEQ (A-D), SHIFT+P12 Song Chain, SHIFT+P14 Swing, SAMPLE trim + 1.4 Flatten Pad, SAMPLE SELECT read-only SD WAV browser, NOTE REPEAT + Aftertouch swells, MUTE deck, KNOB FX curve, 16 LEVELS scale, CHOP slicer, USB SD Access, and WAV + Stems + XPM export!",
       "widget": "Playground",
       "bpm": 90,
       "chrome": {
         "top_badges": ["Title", "Transport", "Bpm", "Quantize", "Swing"],
-        "buttons": ["Play", "Stop", "SeqRecord", "Erase", "Minus", "Plus", "TapTempo", "Seq", "Sample", "Mute", "KnobFx", "SixteenLevels", "Chop", "PadBank"],
+        "buttons": ["Play", "Stop", "SeqRecord", "Erase", "Minus", "Plus", "TapTempo", "Seq", "Sample", "Mute", "KnobFx", "SixteenLevels", "Chop", "NoteRepeat", "SampleSelect", "PadBank"],
         "knobs": [{ "param": "Quantize", "label": "Snap" }, { "param": "MasterLpf", "label": "Filt" }, { "param": "Swing", "label": "Swg" }],
         "softkeys": ["B1: Topics", "B2: Preset", "B3: Groove"]
       },

@@ -58,6 +58,18 @@ struct WidgetState {
     bool drop_swept_lpf = false;
     bool drop_returned_drums = false;
 
+    // Unit 6 Pro Craft state (6.1 Dynamics & Note Repeat, 6.2 Broken Mix Fix, 6.3 Resample Pad)
+    bool dyn_soft_hit = false;
+    bool dyn_loud_hit = false;
+    bool dyn_choked_hat = false;
+    bool dyn_used_repeat = false;
+    uint8_t last_vel_hit = 0;
+
+    int mix_round = 0;           // 0=Muddy Bass (HPF), 1=Harsh Synth (LPF), 2=Buried Snare (Level)
+    int mix_passed = 0;
+    bool mix_hearing_pro = false;
+    int resample_count = 0;
+
     bool goal_met = false;
 };
 

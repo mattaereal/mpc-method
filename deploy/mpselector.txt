@@ -1,5 +1,5 @@
 standard: 1
 name: MPC Method
 start: start.sh
-version: 0.3.0
+version: 1.0.0
 akai: 1.4.0.8

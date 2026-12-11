@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// ChromeSpec-driven 320x240 UI shell for MPC Method OS (v0.3.0 Ableton-meets-MPC).
+// ChromeSpec-driven 320x240 UI shell for MPC Method OS (v1.0.0 Ableton-meets-MPC).
 // Strict zero-jargon rule: renders ONLY badges, knobs, and controls active in the current lesson.
 #include "ui_paper.h"
 #include "canvas.h"
@@ -72,11 +72,13 @@ void draw_top_bar_chrome(Canvas& c, const Palette& p, const Studio& s, const Chr
     const LessonSpec& l = s.active_lesson();
     char title[40];
     if (l.widget == WidgetKind::Playground) {
-        snprintf(title, sizeof(title), "Playground (Seq %c)", 'A' + s.active_seq_idx());
+        if (s.song_mode_active()) snprintf(title, sizeof(title), "Song (Seq %c)", 'A' + s.active_seq_idx());
+        else snprintf(title, sizeof(title), "Playground (Seq %c)", 'A' + s.active_seq_idx());
     } else {
         snprintf(title, sizeof(title), "%s %s", l.code, l.title);
     }
-    c.text(kFont11B, 8, 3, title, p.ink, 136);
+    int title_max_x = (ch.top_badges & kTopTransport) ? 136 : 210;
+    c.text(kFont11B, 8, 3, title, p.ink, title_max_x);
 
     if (ch.top_badges & kTopTransport) {
         if (s.is_playing() && s.song_beat() < 0.0f) {
@@ -101,10 +103,15 @@ void draw_top_bar_chrome(Canvas& c, const Palette& p, const Studio& s, const Chr
     }
     if (ch.top_badges & kTopQuantize) {
         if (right[0]) str_append(right, sizeof(right), " ");
-        const char* qs = (s.quant_strength() == QuantizeStrength::Off) ? "Off"
-                       : (s.quant_strength() == QuantizeStrength::Half50 ? "50" : "100");
-        str_append(right, sizeof(right), "S:");
-        str_append(right, sizeof(right), qs);
+        if (s.note_repeat_on()) {
+            static const char* kNrS[3] = {"NR8", "NR16", "NR32"};
+            str_append(right, sizeof(right), kNrS[s.note_repeat_div() % 3]);
+        } else {
+            const char* qs = (s.quant_strength() == QuantizeStrength::Off) ? "Off"
+                           : (s.quant_strength() == QuantizeStrength::Half50 ? "50" : "100");
+            str_append(right, sizeof(right), "S:");
+            str_append(right, sizeof(right), qs);
+        }
     }
     if (ch.top_badges & kTopSwing) {
         if (right[0]) str_append(right, sizeof(right), " ");
@@ -205,7 +212,7 @@ void draw_topics_view(Canvas& c, const Palette& p, const Studio& s) {
     c.text_right(kFont10, 312, 5, cnt_str, p.ink_dim);
 
     int top = (cur >= 5) ? (cur - 4) : 0;
-    const uint32_t unit_cols[6] = {p.accent, p.sky, p.green, p.amber, p.sky, p.green};
+    const uint32_t unit_cols[7] = {p.accent, p.sky, p.green, p.amber, p.sky, p.accent, p.green};
 
     for (int row = 0; row < 5 && (top + row) < cd.lesson_count; ++row) {
         int idx = top + row;
@@ -217,7 +224,7 @@ void draw_topics_view(Canvas& c, const Palette& p, const Studio& s) {
         c.fill(8, y, 304, 33, sel ? p.card_hi : p.card);
         c.rect(8, y, 304, 33, sel ? p.accent : p.border);
 
-        uint32_t ucol = unit_cols[l.unit_idx % 6];
+        uint32_t ucol = unit_cols[l.unit_idx % 7];
         c.fill(8, y, 4, 33, ucol);
 
         char tbuf[42];
@@ -342,7 +349,7 @@ void draw_settings_view(Canvas& c, const Palette& p, const Studio& s) {
     static const char* kFontLbl[3] = {"Normal (10px)", "Large (13px)", "XL Kindle (16px)"};
     const char* labels[10] = {
         "Theme", "Card Font Size", "Pad Posture", "Metronome Click",
-        "USB SD Card Access", "Export Mix WAV", "Reset Progress",
+        "USB SD Card Access", "Export Mix & Stems", "Reset Progress",
         "Intro On Boot", "Course Pack", "Audio Credits"
     };
     const char* vals[10] = {
@@ -351,7 +358,7 @@ void draw_settings_view(Canvas& c, const Palette& p, const Studio& s) {
         s.layout() == PadLayout::Standard ? "Standard (Akai)" : "Mirrored (2-Hand)",
         s.metronome_on() ? "On" : "Off",
         "Mount to PC >",
-        "Save Stereo WAV",
+        "WAV + Stems + XPM",
         s.settings_reset_confirm() ? "CONFIRM B3!" : "Tap B3 Twice",
         s.profile().intro_dismissed == 0 ? "Show" : "Skipped",
         pack_val,
@@ -467,11 +474,11 @@ void draw_boot_splash(Canvas& c, const Palette& p, const Studio& s) {
         c.fill(96, scan_y + 1, 128, 1, p.amber);
     }
 
-    c.text_center(kFont13, 160, 136, "MPC METHOD OS  v0.3.0", p.ink);
+    c.text_center(kFont13, 160, 136, "MPC METHOD OS  v1.0.0", p.ink);
     if (prog < 0.35f) {
         c.text_center(kFont10, 160, 158, "Starting AC50 Display & Soft-Start Audio...", p.ink_dim);
     } else if (prog < 0.78f) {
-        c.text_center(kFont10, 160, 158, "Loading 1977 Fender Rhodes & 5-Unit Course...", p.sky);
+        c.text_center(kFont10, 160, 158, "Loading 1977 Fender Rhodes & 6-Unit Course...", p.sky);
     } else {
         c.text_center(kFont10, 160, 158, "Ready! Tap any pad to skip", p.green);
     }
@@ -485,7 +492,7 @@ void draw_welcome_view(Canvas& c, const Palette& p, const Studio& s) {
     c.fill(0, 0, kScreenW, 22, p.card);
     c.fill(0, 22, kScreenW, 1, p.border);
     c.text(kFont11B, 10, 4, "Welcome to MPC Method", p.accent);
-    c.text_right(kFont10, 312, 5, "v0.3.0", p.ink_dim);
+    c.text_right(kFont10, 312, 5, "v1.0.0", p.ink_dim);
 
     c.fill(8, 28, 304, 186, p.card);
     c.rect(8, 28, 304, 186, p.border);
@@ -493,7 +500,7 @@ void draw_welcome_view(Canvas& c, const Palette& p, const Studio& s) {
     draw_lotus_sprite(c, 16, 36, 1, 1.0f, -10);
     c.text(kFont13, 90, 38, "Learn Beats & Sound", p.ink);
     c.draw_wrapped(kFont10, 90, 58, 214, 96,
-                   "5 units from first kick to chopping, bass, song drops & full MPC studio.",
+                   "6 units from first kick to chopping, mixing, 1.4 resample & full studio.",
                    p.ink_dim, 0, 1);
 
     c.fill(16, 98, 288, 1, p.border);
@@ -511,7 +518,7 @@ void draw_welcome_view(Canvas& c, const Palette& p, const Studio& s) {
     c.text(kFont10, 104, 149, "= Live BPM, Swing, Filter, Trim & FX", p.ink_dim);
 
     c.fill(16, 174, 288, 1, p.border);
-    c.text_center(kFont10, 160, 182, "B1: All 5 Units & Playground   |   SHIFT+P16: Settings", p.ink_dim);
+    c.text_center(kFont10, 160, 182, "B1: All 6 Units & Playground   |   SHIFT+P16: Settings", p.ink_dim);
     c.text_center(kFont10, 160, 197, "Press Power for USB SD Mount or Stock MPC 1.4", p.ink_dim);
 
     bool hide_next = (s.profile().intro_dismissed != 0);

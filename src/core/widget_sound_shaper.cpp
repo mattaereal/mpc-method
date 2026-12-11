@@ -57,6 +57,73 @@ int trim_slot_for(int idx) {
     return kTrimSlots[idx % 3];
 }
 
+struct MixRoundSpec {
+    const char* tab;
+    const char* problem;
+    KnobParam param;
+    float broken_val;
+    float pro_val;
+    float zone_lo;
+    float zone_hi;
+};
+
+constexpr MixRoundSpec kMixRounds[3] = {
+    {"1: Mud",   "Sub mud clashes with Kick -> Raise HPF",   KnobParam::MasterHpf, 0.00f, 0.38f, 0.24f, 0.56f},
+    {"2: Harsh", "Buzzy saw synth hurts ears -> Lower LPF",  KnobParam::MasterLpf, 1.00f, 0.46f, 0.30f, 0.64f},
+    {"3: Snare", "Snare is buried in mix -> Raise Level",    KnobParam::PadLevel,  0.16f, 0.80f, 0.62f, 0.96f},
+};
+
+void apply_mix_round(WidgetContext& ctx, int round) {
+    round = clampi(round, 0, 2);
+    ctx.state.mix_round = round;
+    ctx.state.mix_hearing_pro = false;
+    ctx.studio.reset_master_fx_neutral();
+    ctx.studio.pad_param_mut(1).level = 0.92f;
+    ctx.studio.clear_active_sequence();
+    ctx.studio.apply_ascii_lane(0, "x.......x.x.....");
+    ctx.studio.apply_ascii_lane(1, "....x.......x...");
+    ctx.studio.apply_ascii_lane(2, "x.o.x.o.x.o.x.o.");
+    if (round == 0) {
+        ctx.studio.apply_ascii_lane(4, "x...x...x...x...");
+        ctx.studio.apply_ascii_lane(12, "x...............");
+    } else if (round == 1) {
+        ctx.studio.set_master_fx_state(1.0f, 0.34f, 0.0f, 0.14f, 0.0f);
+        ctx.studio.set_synth_env(10.0f, 700.0f);
+    } else {
+        ctx.studio.apply_ascii_lane(12, "x.......x.......");
+        ctx.studio.set_selected_pad(1); // Snare pad
+    }
+    const MixRoundSpec& sp = kMixRounds[round];
+    ctx.studio.apply_param_norm(sp.param, sp.broken_val);
+    ctx.state.p2_start_val = sp.broken_val;
+    ctx.studio.sync_knob_targets();
+    ctx.state.last_synth_trig = -1;
+}
+
+void check_mix_round_zone(WidgetContext& ctx, float norm) {
+    int r = clampi(ctx.state.mix_round, 0, 2);
+    const MixRoundSpec& sp = kMixRounds[r];
+    if (norm >= sp.zone_lo && norm <= sp.zone_hi) {
+        int bit = (1 << r);
+        if ((ctx.state.mix_passed & bit) == 0) {
+            ctx.state.mix_passed |= bit;
+            int cnt = ((ctx.state.mix_passed & 1) ? 1 : 0) +
+                      ((ctx.state.mix_passed & 2) ? 1 : 0) +
+                      ((ctx.state.mix_passed & 4) ? 1 : 0);
+            if (cnt >= 3) {
+                ctx.state.goal_met = true;
+                ctx.studio.mark_current_lesson_completed();
+                ctx.studio.show_toast("All 3 mixes fixed! Press B3: Next >", 1.8f);
+            } else {
+                char msg[44];
+                snprintf(msg, sizeof(msg), "Round %d fixed! Turn Wheel for next flaw", r + 1);
+                ctx.studio.show_toast(msg, 1.6f);
+                ctx.studio.dsp().trigger_click(true, 0.28f);
+            }
+        }
+    }
+}
+
 } // namespace
 
 void SoundShaperWidget::on_enter(WidgetContext& ctx) {
@@ -116,6 +183,20 @@ void SoundShaperWidget::on_enter(WidgetContext& ctx) {
         ctx.studio.pad_param_mut(16).tune_semi = 0.0f;
         ctx.state.param_start_val = 0.50f;
         ctx.studio.set_playing(false);
+    } else if (l.shaper_viz == ShaperViz::MixFix) {
+        ctx.state.mix_passed = 0;
+        apply_mix_round(ctx, 0);
+        ctx.studio.set_playing(false);
+    } else if (l.shaper_viz == ShaperViz::ResampleLab) {
+        ctx.studio.set_playing(false);
+        ctx.studio.clear_active_sequence();
+        int src = ctx.studio.samples().is_loaded(12) ? 12 : 3;
+        ctx.studio.copy_sample_slot(31, src);
+        ctx.studio.apply_param_norm(KnobParam::MasterLpf, l.shaper_init_p1);
+        ctx.studio.apply_param_norm(KnobParam::MasterDelay, l.shaper_init_p2);
+        ctx.state.param_start_val = l.shaper_init_p1;
+        ctx.state.p2_start_val = l.shaper_init_p2;
+        ctx.state.resample_count = 0;
     }
 
     ctx.state.param_min_seen = ctx.state.param_start_val;
@@ -149,6 +230,20 @@ void SoundShaperWidget::on_pad(WidgetContext& ctx, int pad, uint8_t velocity, bo
     if (viz == ShaperViz::PitchSync) {
         if (!pressed) return;
         ctx.studio.trigger_slot_direct(16, velocity, pad);
+        return;
+    }
+
+    if (viz == ShaperViz::MixFix) {
+        if (!pressed) return;
+        static const int kMixPads[4] = {0, 1, 2, 12};
+        ctx.studio.trigger_slot_direct(kMixPads[pad], velocity, pad);
+        return;
+    }
+
+    if (viz == ShaperViz::ResampleLab) {
+        if (!pressed) return;
+        int sl = (pad == 3) ? 31 : pad;
+        ctx.studio.trigger_slot_direct(sl, velocity, pad);
         return;
     }
 
@@ -197,6 +292,9 @@ void SoundShaperWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) 
         else if (l.shaper_viz == ShaperViz::WaveformTrim) {
             ctx.studio.trigger_slot_direct(trim_slot_for(ctx.state.sound_source_idx), 112, 0);
             ctx.studio.set_playing(false);
+        } else if (l.shaper_viz == ShaperViz::ResampleLab) {
+            ctx.studio.trigger_slot_direct(31, 114, 3);
+            ctx.studio.set_playing(false);
         }
     } else if (btn == Button::Stop) {
         ctx.studio.set_playing(false);
@@ -232,6 +330,37 @@ void SoundShaperWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) 
             }
             track_shaper_goal_k1(ctx, ctx.studio.get_param_norm(KnobParam::PadTune));
             ctx.studio.show_toast("Snapped +2.0 st -> Locked to 102 BPM!", 1.5f);
+            return;
+        }
+        if (l.shaper_viz == ShaperViz::MixFix) {
+            int r = clampi(ctx.state.mix_round, 0, 2);
+            const MixRoundSpec& sp = kMixRounds[r];
+            if (!ctx.state.mix_hearing_pro) {
+                ctx.state.p2_start_val = ctx.studio.get_param_norm(sp.param);
+                ctx.state.mix_hearing_pro = true;
+                ctx.studio.apply_param_norm(sp.param, sp.pro_val);
+                if (!ctx.studio.is_playing()) ctx.studio.set_playing(true, false);
+                ctx.studio.show_toast("Hearing Pro Fix! Press B2 for Your Mix", 1.5f);
+            } else {
+                ctx.state.mix_hearing_pro = false;
+                ctx.studio.apply_param_norm(sp.param, ctx.state.p2_start_val);
+                ctx.studio.show_toast("Back to Your Mix (turn K1 to fix)", 1.3f);
+            }
+            ctx.studio.sync_knob_targets();
+            return;
+        }
+        if (l.shaper_viz == ShaperViz::ResampleLab) {
+            if (ctx.studio.resample_pad_with_fx(31)) {
+                ctx.state.resample_count++;
+                ctx.studio.trigger_slot_direct(31, 116, 3);
+                if (!ctx.state.goal_met) {
+                    ctx.state.goal_met = true;
+                    ctx.studio.mark_current_lesson_completed();
+                }
+                ctx.studio.show_toast("Flattened! FX baked into wave (K1/K2 free!)", 1.9f);
+            } else {
+                ctx.studio.show_toast("Sample not loaded for Flatten", 1.4f);
+            }
             return;
         }
         if (l.shaper_preset_count == 0) return;
@@ -294,6 +423,17 @@ void SoundShaperWidget::on_param_changed(WidgetContext& ctx, KnobParam param, fl
         return;
     }
 
+    if (l.shaper_viz == ShaperViz::MixFix) {
+        ctx.state.mix_hearing_pro = false;
+        if (!ctx.studio.is_playing()) ctx.studio.set_playing(true, false);
+        check_mix_round_zone(ctx, norm);
+        return;
+    }
+
+    if (l.shaper_viz == ShaperViz::ResampleLab) {
+        return;
+    }
+
     if (l.chrome.knob_count >= 2 && param == l.chrome.knobs[1].param) {
         track_shaper_goal_k2(ctx, norm);
     } else {
@@ -313,6 +453,27 @@ void SoundShaperWidget::on_encoder(WidgetContext& ctx, int delta) {
         char msg[40];
         snprintf(msg, sizeof(msg), "Sample: %s", l.shaper_preset_names[ctx.state.sound_source_idx % 3]);
         ctx.studio.show_toast(msg, 1.2f);
+        return;
+    }
+
+    if (l.shaper_viz == ShaperViz::MixFix) {
+        int next_r = (ctx.state.mix_round + dir + 3) % 3;
+        apply_mix_round(ctx, next_r);
+        char msg[44];
+        snprintf(msg, sizeof(msg), "Round %d: %s", next_r + 1, kMixRounds[next_r].tab);
+        ctx.studio.show_toast(msg, 1.3f);
+        return;
+    }
+
+    if (l.shaper_viz == ShaperViz::ResampleLab) {
+        int src = ctx.studio.samples().is_loaded(12) ? 12 : 3;
+        ctx.studio.copy_sample_slot(31, src);
+        ctx.studio.apply_param_norm(KnobParam::MasterLpf, l.shaper_init_p1);
+        ctx.studio.apply_param_norm(KnobParam::MasterDelay, l.shaper_init_p2);
+        ctx.studio.sync_knob_targets();
+        ctx.state.resample_count = 0;
+        ctx.studio.trigger_slot_direct(31, 110, 3);
+        ctx.studio.show_toast("Reset Pad 4 to Dry Rhodes", 1.2f);
         return;
     }
 
@@ -383,6 +544,16 @@ void SoundShaperWidget::on_tick(WidgetContext& ctx, float dt) {
             ctx.studio.trigger_slot_direct(16, 108, 0);
         } else if (ctx.studio.song_beat() >= 1.0f && cur_bar2 >= 0) {
             ctx.state.last_synth_trig = -1;
+        }
+        return;
+    }
+
+    if (ctx.lesson.shaper_viz == ShaperViz::MixFix && ctx.state.mix_round == 1) {
+        int slot2 = static_cast<int>(floorf(ctx.studio.song_beat() / 2.0f)) & 3;
+        if (slot2 != ctx.state.last_synth_trig) {
+            ctx.state.last_synth_trig = slot2;
+            ctx.studio.trigger_synth_chord(slot2, SynthWave::Saw, 0.90f, false, -1);
+            ctx.studio.set_pad_flash(3, 0.7f);
         }
         return;
     }
@@ -503,6 +674,81 @@ void SoundShaperWidget::render_body(const WidgetContext& ctx, Canvas& c, const P
         c.rect(bx, y_smp + 14, sw, 16, p.ink);
         // Vertical target lock guide line
         c.fill(bx + bw, y_grid + 12, 2, 62, p.green);
+        return;
+    }
+
+    if (viz == ShaperViz::MixFix) {
+        int r = clampi(ctx.state.mix_round, 0, 2);
+        const MixRoundSpec& sp = kMixRounds[r];
+        for (int i = 0; i < 3; ++i) {
+            int tx = 14 + i * 99;
+            bool sel = (i == r);
+            bool fixed = (ctx.state.mix_passed & (1 << i)) != 0;
+            uint32_t bg = fixed ? p.green : (sel ? p.card_hi : p.inset);
+            uint32_t bd = sel ? p.accent : (fixed ? p.green : p.border);
+            c.pill(kFont10, tx, y0 + 6, 94, 18, bg, bd, kMixRounds[i].tab,
+                   fixed ? p.accent_ink : (sel ? p.ink : p.ink_dim));
+        }
+
+        c.text(kFont10, 14, y0 + 30, sp.problem, p.ink, 232);
+        c.pill(kFont10, 238, y0 + 28, 68, 16, ctx.state.mix_hearing_pro ? p.sky : p.card_hi,
+               ctx.state.mix_hearing_pro ? p.sky : p.border,
+               ctx.state.mix_hearing_pro ? "PRO REF" : "YOUR MIX",
+               ctx.state.mix_hearing_pro ? p.accent_ink : p.ink_dim);
+
+        float cur_val = s.get_param_norm(sp.param);
+        bool in_zone = (cur_val >= sp.zone_lo && cur_val <= sp.zone_hi);
+
+        int bx = 18, by = y0 + 54, bw = 284, bh = 24;
+        c.fill(bx, by, bw, bh, p.inset);
+        int zx0 = bx + static_cast<int>(sp.zone_lo * bw);
+        int zx1 = bx + static_cast<int>(sp.zone_hi * bw);
+        c.fill_alpha(zx0, by + 1, zx1 - zx0, bh - 2, p.green, 72);
+        c.rect(zx0, by + 1, zx1 - zx0, bh - 2, p.green);
+        c.rect(bx, by, bw, bh, p.border);
+        c.text_center(kFont10, (zx0 + zx1) / 2, by + 6, "SWEET SPOT", p.green);
+
+        int nx = bx + clampi(static_cast<int>(cur_val * (bw - 6)), 0, bw - 6);
+        c.fill(nx, by - 3, 6, bh + 6, ctx.state.mix_hearing_pro ? p.sky : (in_zone ? p.green : p.accent));
+        c.rect(nx, by - 3, 6, bh + 6, p.ink);
+
+        if (ctx.state.mix_hearing_pro) {
+            c.text(kFont10, 18, y0 + 88, "Listening to Pro Fix reference (B2 returns to Yours)", p.sky);
+        } else if (in_zone) {
+            c.text(kFont11B, 18, y0 + 88, "Clean balance! Turn Wheel for next mix flaw", p.green);
+        } else {
+            c.text(kFont10, 18, y0 + 88, "Press PLAY & dial K1 into green zone (B2: Pro A/B)", p.ink_dim);
+        }
+        return;
+    }
+
+    if (viz == ShaperViz::ResampleLab) {
+        c.text(kFont11B, 14, y0 + 5, "Pad 4: Rhodes Dm9 (1.4 Flatten)", p.ink, 206);
+        char bdg[22];
+        if (ctx.state.resample_count > 0) snprintf(bdg, sizeof(bdg), "FLATTENED x%d", ctx.state.resample_count);
+        else str_copy(bdg, sizeof(bdg), "DRY + LIVE FX");
+        c.pill(kFont10, 212, y0 + 4, 94, 15,
+               ctx.state.resample_count > 0 ? p.green : p.card_hi,
+               ctx.state.resample_count > 0 ? p.green : p.amber,
+               bdg, ctx.state.resample_count > 0 ? p.accent_ink : p.amber);
+
+        int wx = 14, wy = y0 + 24, ww = 292, wh = h - 44;
+        c.fill(wx, wy, ww, wh, p.inset);
+        c.rect(wx, wy, ww, wh, p.border);
+        int mid_y = wy + wh / 2;
+        c.fill(wx + 1, mid_y, ww - 2, 1, p.border);
+        if (s.samples().is_loaded(31) && s.samples().slot(31).peaks.valid) {
+            const WaveformPeaks& pk = s.samples().slot(31).peaks;
+            int amp = (wh / 2) - 4;
+            uint32_t wcol = (ctx.state.resample_count > 0) ? p.green : p.sky;
+            for (int px = 0; px < ww - 4; ++px) {
+                int bin = clampi((px * kPeakBins) / (ww - 4), 0, kPeakBins - 1);
+                int hi = (pk.max_val[bin] * amp) / 127;
+                int lo = (pk.min_val[bin] * amp) / 127;
+                c.fill(wx + 2 + px, mid_y - hi, 1, (hi - lo) + 1, wcol);
+            }
+        }
+        c.text(kFont10, 14, y0 + h - 15, "Tap Pad 4 | B2: Flatten FX into Wave | Wheel: Reset", p.ink_dim);
         return;
     }
 
@@ -725,6 +971,15 @@ void SoundShaperWidget::get_pad_leds(const WidgetContext& ctx, uint8_t out_rgb[k
 
     if (viz == ShaperViz::WaveformTrim || viz == ShaperViz::PitchSync) {
         out_rgb[0][0] = 28; out_rgb[0][1] = 112; out_rgb[0][2] = 66;
+        return;
+    }
+
+    if (viz == ShaperViz::ResampleLab) {
+        out_rgb[0][0] = 60; out_rgb[0][1] = 24; out_rgb[0][2] = 16;
+        out_rgb[1][0] = 64; out_rgb[1][1] = 44; out_rgb[1][2] = 12;
+        out_rgb[2][0] = 20; out_rgb[2][1] = 56; out_rgb[2][2] = 36;
+        bool flat = ctx.state.resample_count > 0;
+        out_rgb[3][0] = flat ? 24 : 34; out_rgb[3][1] = flat ? 116 : 86; out_rgb[3][2] = flat ? 68 : 124;
         return;
     }
 
