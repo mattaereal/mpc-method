@@ -21,6 +21,10 @@ CORE_SRCS = [
     ROOT / "src/core/dsp.cpp",
     ROOT / "src/core/curriculum.cpp",
     ROOT / "src/core/evaluator.cpp",
+    ROOT / "src/core/widget_pad_lab.cpp",
+    ROOT / "src/core/widget_step_grid.cpp",
+    ROOT / "src/core/widget_sound_shaper.cpp",
+    ROOT / "src/core/widget_playground.cpp",
     ROOT / "src/core/studio.cpp",
     ROOT / "src/core/ui_paper.cpp",
 ]
@@ -118,7 +122,7 @@ def build_arm64():
 
 def package_release():
     generate_cover_rgb565()
-    zip_path = DIST_DIR / "MPC-Method-v0.1.0-mpc14.zip"
+    zip_path = DIST_DIR / "MPC-Method-v0.2.0-mpc14.zip"
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.write(DIST_DIR / "mpc-method", "firmware/mpc-method/autorun/mpc-method")
         zf.write(DEPLOY_DIR / "start.sh", "firmware/mpc-method/autorun/start.sh")

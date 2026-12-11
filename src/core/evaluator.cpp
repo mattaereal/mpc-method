@@ -4,14 +4,13 @@
 
 namespace mm {
 
-void evaluate_sequence(const ChapterDef& ch, const SequenceData& seq,
-                       float swing_pct, bool ear_quiz_passed, StudioReport& out) {
+void evaluate_groove(const SequenceData& seq, float swing_pct, StudioReport& out) {
     memset(&out, 0, sizeof(out));
     out.evaluated = true;
     out.min_vel = 127;
     out.max_vel = 0;
 
-    const int sc = clampi(seq.step_count, kSeqSteps2Bar, kSeqMaxSteps);
+    const int sc = clampi(seq.step_count, 16, kSeqMaxSteps);
     bool bar1_kick = false, bar2_kick = false;
     bool bar1_snare = false, bar2_snare = false;
     bool bar1_hat = false, bar2_hat = false;
@@ -74,20 +73,19 @@ void evaluate_sequence(const ChapterDef& ch, const SequenceData& seq,
         out.spread_ms = static_cast<float>(sqrt(var > 0.0 ? var : 0.0));
     }
 
-    // Plain musician-grade timing summary (never punishes J Dilla laid-back pocket!)
     auto write_timing_note = [&](char* dst, size_t cap) {
         if (timed_cnt == 0) {
-            str_copy(dst, cap, "Press [SEQ REC] to record your take.");
+            str_copy(dst, cap, "Press SEQ REC or place grid hits first.");
             return;
         }
         if (out.avg_offset_ms < -14.0f) {
-            str_copy(dst, cap, "Pocket: slightly rushing (");
+            str_copy(dst, cap, "Pocket: slightly early (");
             str_append_int(dst, cap, static_cast<int>(out.avg_offset_ms));
             str_append(dst, cap, "ms). Relax!");
         } else if (out.avg_offset_ms > 14.0f) {
             str_copy(dst, cap, "Pocket: laid back (+");
             str_append_int(dst, cap, static_cast<int>(out.avg_offset_ms));
-            str_append(dst, cap, "ms Dilla feel!).");
+            str_append(dst, cap, "ms Dilla feel).");
         } else {
             str_copy(dst, cap, "Pocket: centered (spread ");
             str_append_int(dst, cap, static_cast<int>(out.spread_ms + 0.5f));
@@ -95,58 +93,31 @@ void evaluate_sequence(const ChapterDef& ch, const SequenceData& seq,
         }
     };
 
-    if (ch.check_kind == CheckKind::GroovePresence) {
-        bool sustained_kick = bar1_kick && bar2_kick;
-        bool sustained_snare = bar1_snare && bar2_snare;
-        bool has_hats = (bar1_hat && bar2_hat) && out.hat_hits >= 4;
-        out.mastered = sustained_kick && sustained_snare && has_hats;
+    bool has_kick = (bar1_kick || bar2_kick) && out.kick_hits >= 2;
+    bool has_snare = (bar1_snare || bar2_snare) && out.snare_hits >= 2;
+    bool has_hats = (bar1_hat || bar2_hat) && out.hat_hits >= 4;
+    out.mastered = has_kick && has_snare && has_hats;
 
-        if (out.mastered) {
-            str_copy(out.headline, sizeof(out.headline), "GROOVE LOCKED - CHAPTER MASTERED!");
-            write_timing_note(out.coach_1, sizeof(out.coach_1));
-            int vspan = static_cast<int>(out.max_vel) - static_cast<int>(out.min_vel);
-            if (vspan >= 22) {
-                str_copy(out.coach_2, sizeof(out.coach_2), "Great velocity touch! Ready for Ch. 1.");
-            } else {
-                str_copy(out.coach_2, sizeof(out.coach_2), "Tip: soften offbeat hats for extra bounce.");
-            }
+    if (out.mastered) {
+        str_copy(out.headline, sizeof(out.headline), "SOLID GROOVE LOCKED IN!");
+        write_timing_note(out.coach_1, sizeof(out.coach_1));
+        if (swing_pct >= 54.0f && out.sync_16th_hits > 0) {
+            str_copy(out.coach_2, sizeof(out.coach_2), "Nice 16th Swing bounce on 'e' and 'a'!");
+        } else if (static_cast<int>(out.max_vel) - static_cast<int>(out.min_vel) >= 22) {
+            str_copy(out.coach_2, sizeof(out.coach_2), "Great velocity contrast across your kit.");
         } else {
-            str_copy(out.headline, sizeof(out.headline), "KEEP BUILDING YOUR 2-BAR GROOVE");
-            if (!sustained_kick) {
-                str_copy(out.coach_1, sizeof(out.coach_1), "Add Kicks (P1) across BOTH Bar 1 & Bar 2.");
-            } else if (!sustained_snare) {
-                str_copy(out.coach_1, sizeof(out.coach_1), "Anchor Snare (P2) on Beats 2 & 4.");
-            } else {
-                str_copy(out.coach_1, sizeof(out.coach_1), "Layer steady 8th Hats (P3) on both bars.");
-            }
-            write_timing_note(out.coach_2, sizeof(out.coach_2));
-        }
-    } else if (ch.check_kind == CheckKind::SwingEarCommit) {
-        bool has_16ths = (out.sync_16th_hits >= 2);
-        bool has_swing = (swing_pct >= 54.0f);
-        bool has_groove = (out.kick_hits >= 2 && out.snare_hits >= 2);
-        out.mastered = has_groove && has_16ths && has_swing && ear_quiz_passed;
-
-        if (out.mastered) {
-            str_copy(out.headline, sizeof(out.headline), "MPC SWING MASTERED - REAL BOUNCE!");
-            write_timing_note(out.coach_1, sizeof(out.coach_1));
-            str_copy(out.coach_2, sizeof(out.coach_2), "16th offbeats + Swing + Ear A/B locked!");
-        } else {
-            str_copy(out.headline, sizeof(out.headline), "DIAL IN YOUR 16TH SWING GROOVE");
-            if (!has_groove || !has_16ths) {
-                str_copy(out.coach_1, sizeof(out.coach_1), "Record 16th offbeats ('e'/'a') on P1/P3!");
-            } else if (!has_swing) {
-                str_copy(out.coach_1, sizeof(out.coach_1), "Open [SHIFT+P14] & raise K3 Swing >= 54%.");
-            } else {
-                str_copy(out.coach_1, sizeof(out.coach_1), "Pass the Straight vs Swung Ear Check!");
-            }
-            write_timing_note(out.coach_2, sizeof(out.coach_2));
+            str_copy(out.coach_2, sizeof(out.coach_2), "Tip: soften offbeat hats for extra bounce.");
         }
     } else {
-        out.mastered = (out.total_hits >= 4);
-        str_copy(out.headline, sizeof(out.headline), "FREE STUDIO SESSION");
-        write_timing_note(out.coach_1, sizeof(out.coach_1));
-        str_copy(out.coach_2, sizeof(out.coach_2), "Full chapter coaching arrives in M2-M4.");
+        str_copy(out.headline, sizeof(out.headline), "KEEP BUILDING YOUR GROOVE");
+        if (!has_kick) {
+            str_copy(out.coach_1, sizeof(out.coach_1), "Add Kicks (P1) on Beats 1 and 3.");
+        } else if (!has_snare) {
+            str_copy(out.coach_1, sizeof(out.coach_1), "Anchor Snare (P2) on Beats 2 and 4.");
+        } else {
+            str_copy(out.coach_1, sizeof(out.coach_1), "Layer steady Hi-Hats (P3) on top.");
+        }
+        write_timing_note(out.coach_2, sizeof(out.coach_2));
     }
 }
 

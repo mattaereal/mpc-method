@@ -6,20 +6,20 @@
 
 namespace mm {
 
-// Populates built-in 8-chapter MPC Method Fundamentals course (Chapters 0-1 full, 2-7 roadmap)
+// Populates built-in Ableton-style 10-lesson course (Unit 1 Beats + Unit 2 Sound + Playground)
 void load_builtin_course(CourseData& out);
 
 // Loads PROVENANCE.csv into course.credits[] for in-OS CC-BY-4.0 / open-license attribution
 bool load_provenance_csv(const char* csv_path, CourseData& out);
 
-// Loads all referenced course WAV samples & Book A/B demos from base_dir into SampleStore
+// Loads all referenced course WAV samples from base_dir into SampleStore
 int load_course_samples(const CourseData& course, const char* base_dir, SampleStore& store);
 
 // Profile persistence (profile.json)
 bool parse_profile_json(const char* json, size_t len, UserProfile& out);
 size_t serialize_profile_json(const UserProfile& p, char* out, size_t cap);
 
-// Real project persistence (.mpm lightweight binary/JSON-safe project save/load)
+// Real project persistence (.mpm lightweight binary project save/load)
 bool save_project_file(const char* path, float bpm, float swing_pct, uint8_t quant_strength,
                        const SequenceData seqs[kNumSequences], const PadParams pads[kNumPads]);
 bool load_project_file(const char* path, float& bpm, float& swing_pct, uint8_t& quant_strength,

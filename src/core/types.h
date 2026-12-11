@@ -10,17 +10,17 @@ constexpr int kScreenW = 320;
 constexpr int kScreenH = 240;
 constexpr int kSampleRate = 44100;
 constexpr int kNumPads = 16;
-constexpr int kTotalSlots = 32;      // 0..15 user kit, 16..23 course beds/bass, 24..31 Book A/B demos
+constexpr int kTotalSlots = 32;      // 0..15 user kit, 16..23 beds/bass, 24..31 demos
 constexpr int kMaxVoices = 24;
-constexpr int kNumTracks = 4;        // 0=Drums, 1=Chops, 2=Bass, 3=Perc
+constexpr int kNumTracks = 4;        // 0=Drums, 1=Chords, 2=Bass, 3=Perc
 constexpr int kNumSequences = 4;     // A, B, C, D
 constexpr int kSeqSteps2Bar = 32;
 constexpr int kSeqMaxSteps = 64;     // Up to 4 bars (16th-note resolution)
 constexpr int kPeakBins = 128;
-constexpr int kMaxChapters = 8;
-constexpr int kMaxGuidePages = 4;
-constexpr int kMaxGuideLines = 6;
-constexpr int kMaxProNotes = 96;
+constexpr int kMaxLessons = 16;
+constexpr int kMaxUnits = 4;
+constexpr int kMaxStepLanes = 4;
+constexpr int kMaxPresets = 4;
 constexpr int kMaxUndo = 64;
 constexpr int kMaxCredits = 24;
 
@@ -68,25 +68,171 @@ enum class Knob : uint8_t {
 };
 
 enum class ViewMode : uint8_t {
-    Console = 0,      // Primary live studio view (boot straight into sound!)
-    Guide = 1,        // On-demand Warm Paper Kindle reference + A/B audio demos (B1)
-    Check = 2,        // Craft diagnostic evaluation / Groove Map / Ear A/B Commit (B3)
-    ChapterShelf = 3, // Chapter selector, Free Studio toggle, Credits
-    Settings = 4,     // SHIFT + P16: Theme, Layout, Click, Credits, Reset
-    PowerMenu = 5,    // Power button modal: Stay, Stock MPC, MP Selector, Reboot, Power Off
+    Lesson = 0,      // Primary Ableton-style interactive widget or Playground
+    WhyCard = 1,     // On-demand Kindle explanation card (Normal / Large / XL font)
+    Topics = 2,      // Unit & Micro-Lesson picker + MPC Playground launcher
+    GrooveCheck = 3, // Musician-grade Groove Map diagnostic
+    Settings = 4,    // SHIFT + P16: Theme, Font Size, Layout, Click, Credits, Reset
+    PowerMenu = 5,   // Power button modal: Stay, Stock MPC, MP Selector, Reboot, Power Off
 };
 
 enum class ConsoleMode : uint8_t {
-    Seq = 0,         // Main 4-track pattern & pocket view
-    TimeCorrect = 1, // SHIFT + P14: K1 Quantize Div, K2 Shift nudge, K3 Swing
+    Seq = 0,         // Playground 4-track pattern & pocket view
+    TimeCorrect = 1, // SHIFT + P14: K1 Quantize, K2 Shift, K3 Swing
     Sample = 2,      // SAMPLE: 2-page 3-knob sample & pad parameter view
-    Mute = 3,        // MUTE: 4-track mute/solo console
+    Mute = 3,        // MUTE: 5-tile track mute console
+};
+
+enum class WidgetKind : uint8_t {
+    PadLab = 0,      // Live pad exploration & live SEQ REC bridge
+    StepGrid = 1,    // 1-Beat-per-Row Ableton step grid (4/8/16 + visual Swing)
+    SoundShaper = 2, // Live visual curves/gauges (Tempo, Filter, Envelope, Space)
+    Playground = 3,  // Full progressive 4-track Akai MPC studio
+};
+
+enum class PadLabSub : uint8_t {
+    MeetSounds = 0,    // 1.1: 4 glowing kit pads + live waveform & role card
+    LiveRecBridge = 1, // 1.7: Live SEQ REC + Quantize Snap meter
+};
+
+enum class ShaperViz : uint8_t {
+    TempoGauge = 0,    // 1.5: 4 beat circles + giant BPM genre gauge
+    FilterCurve = 1,   // 2.1: 20Hz-20kHz SVF Cutoff + Resonance curve over PolyBLEP synth
+    EnvelopeGraph = 2, // 2.2: Live Attack/Decay polygon + amplitude dot (Pluck vs Pad)
+    SpaceTail = 3,     // 2.3: Dotted-8th ping-pong Echo bars + Plate Reverb room halo
+};
+
+enum TopBadgeBits : uint16_t {
+    kTopTitle     = 1 << 0,
+    kTopTransport = 1 << 1,
+    kTopBpm       = 1 << 2,
+    kTopSwing     = 1 << 3,
+    kTopQuantize  = 1 << 4,
+    kTopBarBeat   = 1 << 5,
+};
+
+enum class KnobParam : uint8_t {
+    None = 0,
+    Bpm = 1,
+    Swing = 2,
+    Quantize = 3,
+    MasterLpf = 4,
+    MasterReso = 5,
+    MasterHpf = 6,
+    SynthAttack = 7,
+    SynthDecay = 8,
+    MasterDelay = 9,
+    MasterReverb = 10,
+    BedLevel = 11,
+    MicroShift = 12,
+    PadStart = 13,
+    PadEnd = 14,
+    PadTune = 15,
+    PadAttack = 16,
+    PadDecay = 17,
+    PadLevel = 18,
+};
+
+struct KnobBinding {
+    KnobParam param;
+    char label[18];
+};
+
+// Strict whitelist of UI chrome and hardware LEDs per micro-lesson ("Zero Unexplained UI")
+struct ChromeSpec {
+    uint16_t top_badges;
+    uint32_t enabled_buttons; // Only these buttons respond & light up!
+    uint8_t knob_count;       // 0, 1, 2, or 3 (0 = strip hidden, 196px tall canvas!)
+    KnobBinding knobs[3];
+    KnobParam wheel_param;    // Optional dual relative Data Wheel control
+    char softkeys[3][16];     // B1, B2, B3 plain-English labels
+};
+
+enum class GoalKind : uint8_t {
+    None = 0,
+    TapPads = 1,      // Tap all bits in target_mask
+    PlaceSteps = 2,   // Place >= min_hits in target_lane (or exact target_step_mask)
+    MoveParam = 3,    // Move primary parameter by >= min_delta
+    RecordHits = 4,   // Record >= min_hits live notes (or interact with Quantize)
+};
+
+struct GoalSpec {
+    GoalKind kind;
+    uint16_t target_mask;      // Pad mask for TapPads or required 16-step bitmask
+    uint8_t target_lane;       // Lane index for PlaceSteps
+    uint8_t min_hits;
+    float min_delta;
+};
+
+struct StepLaneDef {
+    uint8_t pad_slot;
+    uint8_t color_idx; // 0=Terracotta, 1=Amber, 2=Emerald, 3=Sky
+    char name[14];
+    char starter[17];  // 16-char ASCII ('x' normal, 'X' accent, 'o' soft, '.' empty)
+};
+
+struct StepPreset {
+    char name[22];
+    float bpm; // 0 = keep current BPM
+    char patterns[kMaxStepLanes][17];
+};
+
+struct LessonSpec {
+    char id[32];
+    uint8_t unit_idx;
+    char code[8];        // "1.1" .. "2.3", "FREE"
+    char title[32];      // "Meet the Sounds"
+    char prompt[96];     // Plain-English 1-2 line guidance
+    char why[320];       // Deeper Kindle explanation (opened on demand)
+    WidgetKind widget;
+    PadLabSub pad_lab_sub;
+    ShaperViz shaper_viz;
+    float default_bpm;
+    bool carry_pattern;     // Preserve active sequence when entering lesson
+    bool enable_chord_bed;  // Warm live-sequenced Rhodes + Bass backing
+    bool enable_synth_loop; // Unit 2 PolyBLEP synth chord / dub stab loop
+    ChromeSpec chrome;
+    GoalSpec goal;
+
+    // PadLab config
+    uint8_t lab_pad_count;
+    uint8_t lab_pads[4];
+    char lab_captions[4][26];
+
+    // StepGrid config
+    uint8_t grid_subdivision; // 4 (Col 0), 8 (Cols 0,2), 16 (All)
+    uint8_t grid_lane_count;
+    uint8_t grid_initial_lane;
+    bool grid_show_swing;
+    StepLaneDef grid_lanes[kMaxStepLanes];
+    uint8_t preset_count;
+    StepPreset presets[kMaxPresets];
+
+    // SoundShaper config
+    float shaper_init_p1;
+    float shaper_init_p2;
+    uint8_t shaper_preset_count;
+    char shaper_preset_names[4][22];
+    float shaper_preset_p1[4];
+    float shaper_preset_p2[4];
+};
+
+struct UnitDef {
+    char title[28];
+    char subtitle[38];
 };
 
 enum class UiTheme : uint8_t {
-    WarmPaper = 0,   // Calm e-ink light theme (signature MPC Method look)
-    StudioSlate = 1, // High-contrast dark OLED studio theme
+    WarmPaper = 0,   // Calm e-ink light theme (daylight)
+    StudioSlate = 1, // High-contrast dark studio theme (DEFAULT!)
     Count = 2,
+};
+
+enum class FontSize : uint8_t {
+    Normal = 0,     // 10px compact
+    Large = 1,      // 13px (~55% bigger, DEFAULT!)
+    ExtraLarge = 2, // 16px Kindle XL
+    Count = 3,
 };
 
 enum class PadLayout : uint8_t {
@@ -98,12 +244,6 @@ enum class QuantizeStrength : uint8_t {
     Off = 0,
     Half50 = 1,
     Full100 = 2,
-};
-
-enum class CheckKind : uint8_t {
-    GroovePresence = 0, // Ch 0: sustained Kick+Snare+Hat across both bars + Groove Map
-    SwingEarCommit = 1, // Ch 1: 16th-note syncopation + Swing + Blind Straight vs Swung Ear Commit
-    RoadmapStub = 2,    // Ch 2..7 (Milestone 2-4 chapters previewable in Free Studio)
 };
 
 enum class ExitAction : uint8_t {
@@ -120,7 +260,6 @@ struct Rgb {
     uint8_t b;
 };
 
-// Real Akai per-pad parameters (shared by live DSP and offline resample/export)
 struct PadParams {
     char name[16];
     char sample_path[96];
@@ -144,15 +283,14 @@ struct WaveformPeaks {
     int8_t max_val[kPeakBins];
 };
 
-// Recorded sequencer cell supporting real per-step micro-timing & velocity!
 struct StepCell {
-    uint16_t pad_mask;      // Bitmask of kit slots 0..15 active on this step
-    uint8_t vel;            // 0..127 recorded velocity
-    int8_t micro_ms;        // Signed micro-timing offset (-45..+45 ms) for real Quantize Off/50%/100%!
+    uint16_t pad_mask; // Bitmask of kit slots 0..15 active on this step
+    uint8_t vel;       // 0..127 recorded velocity
+    int8_t micro_ms;   // Signed micro-timing offset (-45..+45 ms)
 };
 
 struct SequenceData {
-    uint8_t step_count; // 32 (2 bars) or 64 (4 bars)
+    uint8_t step_count; // 16 (1 bar), 32 (2 bars), or 64 (4 bars)
     StepCell tracks[kNumTracks][kSeqMaxSteps];
 };
 
@@ -163,59 +301,13 @@ struct UndoRecord {
     uint8_t pad_slot;
     uint8_t prev_vel;
     int8_t prev_micro_ms;
-    bool was_add; // true = added note (undo removes), false = removed note (undo restores)
+    bool was_add;
 };
 
-// Soft-takeover state for physical analog pots K1..K3 and Fader (CC 16..18, 20)
 struct KnobPickup {
-    uint8_t raw_pos;      // Last hardware CC value (0..127)
-    float param_val;      // Current normalized parameter value (0..1)
-    bool hooked;          // true once physical pot catches up to param_val
-};
-
-struct GuidePage {
-    char heading[36];
-    char lines[kMaxGuideLines][44];
-    uint8_t line_count;
-    char key_pill[28];
-    char demo_a_label[20];
-    char demo_b_label[20];
-    int8_t demo_a_slot; // Slot in 24..31 (-1 if none)
-    int8_t demo_b_slot; // Slot in 24..31 (-1 if none)
-};
-
-struct ProNote {
-    float beat;      // 0.0 .. 8.0
-    uint8_t slot;    // 0..23
-    uint8_t vel;     // 1..127
-};
-
-struct ChapterDef {
-    char id[32];
-    uint8_t number;
-    char title[36];
-    char subtitle[44];
-    char coach_prompt[48];
-    float bpm;
-    uint8_t bars;
-    uint16_t unlocked_pads;     // Bitmask of pads highlighted for this chapter
-    uint32_t unlocked_buttons;  // Bitmask of mode buttons unlocked at this chapter
-    uint8_t unlocked_knobs;     // Bitmask of K1(1), K2(2), K3(4), Fader(8)
-    Button focus_button;        // Newly taught button (pulses gently if LED-equipped)
-    int8_t bed_slot;            // Optional warm musical chord/bass bed slot (-1 if none)
-    CheckKind check_kind;
-    bool implemented;           // true for M1 chapters (Ch 0 & 1), false for M2-M4 roadmap previews
-    GuidePage pages[kMaxGuidePages];
-    uint8_t page_count;
-    ProNote pro_notes[kMaxProNotes];
-    uint16_t pro_note_count;
-    // Blind Ear Commit config (e.g. Ch 1 Straight vs Swung A/B quiz)
-    int8_t quiz_slot_a;
-    int8_t quiz_slot_b;
-    uint8_t quiz_answer; // 0 = A is Swung, 1 = B is Swung
-    char quiz_prompt[44];
-    char quiz_opt_a[22];
-    char quiz_opt_b[22];
+    uint8_t raw_pos;  // Last hardware CC value (0..127)
+    float param_val;  // Current normalized parameter value (0..1)
+    bool hooked;      // true once physical pot catches up to param_val
 };
 
 struct CreditEntry {
@@ -229,8 +321,10 @@ struct CourseData {
     char title[36];
     char author[32];
     PadParams kit[kTotalSlots];
-    ChapterDef chapters[kMaxChapters];
-    uint8_t chapter_count;
+    UnitDef units[kMaxUnits];
+    uint8_t unit_count;
+    LessonSpec lessons[kMaxLessons];
+    uint8_t lesson_count;
     CreditEntry credits[kMaxCredits];
     uint8_t credit_count;
 };
@@ -247,8 +341,8 @@ struct StudioReport {
     float spread_ms;
     uint8_t min_vel;
     uint8_t max_vel;
-    int8_t step_offset_ms[kSeqSteps2Bar]; // Groove Map timing offset per step
-    uint8_t step_vel[kSeqSteps2Bar];      // Groove Map velocity per step
+    int8_t step_offset_ms[kSeqSteps2Bar];
+    uint8_t step_vel[kSeqSteps2Bar];
     char headline[40];
     char coach_1[46];
     char coach_2[46];
@@ -259,8 +353,9 @@ struct UserProfile {
     uint8_t layout;
     uint8_t free_studio;
     uint8_t metronome_on;
-    uint16_t mastered_mask; // Bitmask of chapters 0..7 mastered
-    uint8_t last_chapter;
+    uint8_t font_size;       // 0=Normal, 1=Large (default), 2=XL
+    uint16_t completed_mask; // Bitmask of completed micro-lessons 0..15
+    uint8_t last_lesson;
 };
 
 } // namespace mm

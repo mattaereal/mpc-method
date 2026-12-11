@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
-// Comprehensive native C++17 test suite for MPC Method OS (Milestone 1):
-// 1. Stereo SampleStore (16/24-bit, IEEE Float 32, WAVE_FORMAT_EXTENSIBLE, sinc resample, free() on swap)
-// 2. DspEngine transparency (pure 60 Hz sine THD == 0.00%, zero comb notch, isolated Book A/B demo)
+// Comprehensive native C++17 test suite for MPC Method OS (v0.2.0 Ableton-meets-MPC):
+// 1. Stereo SampleStore (24-bit WAVE_FORMAT_EXTENSIBLE 48k->44.1k sinc resample & leak-free swap)
+// 2. DspEngine transparency (60Hz sine THD < 0.05%, isolated demo, PolyBLEP synth + ReleaseVoice + SVF)
 // 3. 24-voice worst-case stereo + per-pad SVF + reverb + delay 60s CPU benchmark (<25% real-time)
-// 4. Play-First Chapter 0 flow (Boot->Console, SEQ REC, Groove Map, Undo/Redo SHIFT+-/+, Mastery)
-// 5. Chapter 1 MPC 16th-Note Swing + SHIFT+P14 Time Correct + Knob Pickup Soft-Takeover + Blind Ear Commit
-// 6. Real .mpm Project Save/Reload + Offline WAV Mixdown + Paper & Console 320x240 rendering (both themes)
+// 4. Ableton-style progressive lessons: Zero-jargon ChromeSpec, dark unused buttons/pads,
+//    Option 1 1-Beat-per-Row StepGrid (4/8/16 + Swing), SoundShaper (Tempo/Filter/Envelope/Space),
+//    WhyCard + Topics + Settings (Dark/Light, Normal/Large/XL font), Playground Step Cursor ERASE,
+//    Knob Pickup soft-takeover, .mpm Project Save/Reload, and Offline WAV Mixdown!
 
 #include "../src/core/studio.h"
 #include "../src/core/ui_paper.h"
@@ -38,17 +39,17 @@ std::vector<uint8_t> make_extensible_24bit_48k_stereo_wav(uint32_t frames) {
     memcpy(buf.data(), "RIFF", 4);
     wr32(buf.data() + 4, static_cast<uint32_t>(buf.size() - 8));
     memcpy(buf.data() + 8, "WAVEfmt ", 8);
-    wr32(buf.data() + 16, 40);      // fmt chunk size for WAVE_FORMAT_EXTENSIBLE
-    wr16(buf.data() + 20, 0xFFFE);  // WAVE_FORMAT_EXTENSIBLE
-    wr16(buf.data() + 22, 2);       // Stereo
-    wr32(buf.data() + 24, 48000);   // 48 kHz -> must anti-alias resample to 44.1 kHz!
+    wr32(buf.data() + 16, 40);
+    wr16(buf.data() + 20, 0xFFFE);
+    wr16(buf.data() + 22, 2);
+    wr32(buf.data() + 24, 48000);
     wr32(buf.data() + 28, 48000 * 6);
     wr16(buf.data() + 32, 6);
-    wr16(buf.data() + 34, 24);      // 24-bit PCM
+    wr16(buf.data() + 34, 24);
     wr16(buf.data() + 36, 22);
     wr16(buf.data() + 38, 24);
     wr32(buf.data() + 40, 3);
-    wr16(buf.data() + 44, 1);       // SubFormat GUID = PCM (1)
+    wr16(buf.data() + 44, 1);
     memcpy(buf.data() + 60, "data", 4);
     wr32(buf.data() + 64, data_bytes);
     uint8_t* dst = buf.data() + 68;
@@ -65,16 +66,15 @@ std::vector<uint8_t> make_extensible_24bit_48k_stereo_wav(uint32_t frames) {
 
 int test_sample_store_formats_and_memory() {
     mm::SampleStore store;
-    auto w24 = make_extensible_24bit_48k_stereo_wav(4800); // 100 ms stereo 24-bit 48 kHz
+    auto w24 = make_extensible_24bit_48k_stereo_wav(4800);
     CHECK(store.load_wav_memory(0, w24.data(), w24.size()));
     CHECK(store.is_loaded(0));
     CHECK(store.slot(0).channels == 2);
-    CHECK(store.slot(0).frames >= 4380 && store.slot(0).frames <= 4420); // Resampled cleanly to 44.1 kHz!
+    CHECK(store.slot(0).frames >= 4380 && store.slot(0).frames <= 4420);
     CHECK(store.slot(0).peaks.valid);
 
     size_t ram1 = store.total_ram_bytes();
     CHECK(ram1 > 10000);
-    // Repeated slot replacement MUST free prior memory (zero bump-allocator leak!)
     for (int i = 0; i < 40; ++i) {
         CHECK(store.load_wav_memory(0, w24.data(), w24.size()));
     }
@@ -86,24 +86,22 @@ int test_sample_store_formats_and_memory() {
     return 0;
 }
 
-int test_dsp_thd_zero_and_demo_isolation() {
+int test_dsp_thd_polyblep_and_release() {
     mm::SampleStore store;
     mm::DspEngine dsp;
     dsp.init(&store);
     dsp.set_master_volume(1.0f);
     dsp.set_master_fx(1.0f, 0.14f, 0.0f, 0.0f, 0.0f, 90.0f);
 
-    // Load pure 60 Hz sine (0.65 peak, 1.0 sec) into slot 0
     const uint32_t n = 44100;
     std::vector<int16_t> sine(n);
     for (uint32_t i = 0; i < n; ++i) {
         sine[i] = static_cast<int16_t>(sinf(mm::kTwoPi * 60.0f * i / 44100.0f) * 0.65f * 32767.0f);
     }
     CHECK(store.load_pcm(0, sine.data(), n, 1));
-    CHECK(store.load_pcm(24, sine.data(), n, 1)); // Demo slot 24
+    CHECK(store.load_pcm(24, sine.data(), n, 1));
 
     dsp.trigger_raw(0, 1.0f, 1.0f, 0.0f, -1, 1, 1.0f, 0, 0);
-    // Discard first 4410 frames (smoothing settle), measure 4410 frames (exact 6 cycles of 60 Hz)
     float ol[256], orr[256];
     for (int b = 0; b < 20; ++b) dsp.render_f32(ol, orr, 256);
 
@@ -126,26 +124,33 @@ int test_dsp_thd_zero_and_demo_isolation() {
         }
         return 2.0 * sqrt(re * re + im * im) / static_cast<double>(win.size());
     };
-    double h1 = dft_mag(1);
-    double h2 = dft_mag(2);
-    double h3 = dft_mag(3);
+    double h1 = dft_mag(1), h2 = dft_mag(2), h3 = dft_mag(3);
     double thd_pct = (h1 > 1e-6) ? (100.0 * sqrt(h2 * h2 + h3 * h3) / h1) : 99.0;
     CHECK(h1 > 0.30);
     CHECK(thd_pct < 0.05);
 
-    // Isolated Book Demo plays cleanly even while master LPF is shut tight!
+    // Test built-in PolyBLEP Saw Synth + Sustain + ReleaseVoice + live telemetry!
     dsp.stop_all_voices();
     for (int b = 0; b < 20; ++b) dsp.render_f32(ol, orr, 256);
-    dsp.set_master_fx(0.05f, 0.8f, 0.5f, 0.0f, 0.0f, 90.0f);
-    dsp.play_demo(24, false, 0.85f);
-    double demo_e = 0.0;
-    for (int b = 0; b < 20; ++b) {
+    dsp.trigger_synth(220.0f, mm::SynthWave::Saw, 0.9f, 0.7f, 0.0f, -1, 42,
+                      10.0f, 200.0f, 0.65f, 40.0f, 1.0f, 0.14f, true);
+    double synth_e = 0.0;
+    for (int b = 0; b < 30; ++b) {
         dsp.render_f32(ol, orr, 256);
-        for (int i = 0; i < 256; ++i) demo_e += ol[i] * ol[i];
+        for (int i = 0; i < 256; ++i) {
+            CHECK(isfinite(ol[i]) && isfinite(orr[i]));
+            synth_e += ol[i] * ol[i] + orr[i] * orr[i];
+        }
     }
-    CHECK(demo_e > 10.0);
+    CHECK(synth_e > 5.0);
+    CHECK(dsp.active_env_level() > 0.2f);
 
-    printf("[PASS] DspEngine purity: 60Hz sine THD = %.4f%% (<0.05%%) & isolated Book A/B demo\n", thd_pct);
+    // Release tag 42 -> must smoothly decay to silence!
+    dsp.release_tag(42);
+    for (int b = 0; b < 40; ++b) dsp.render_f32(ol, orr, 256);
+    CHECK(dsp.active_env_level() < 0.05f);
+
+    printf("[PASS] DspEngine purity: 60Hz THD=%.4f%% + PolyBLEP Saw synth & ReleaseVoice ADSR\n", thd_pct);
     return 0;
 }
 
@@ -154,7 +159,6 @@ int test_dsp_24_voice_cpu_benchmark() {
     mm::DspEngine dsp;
     dsp.init(&store);
 
-    // 2 seconds of stereo harmonically rich wave
     const uint32_t n = 44100 * 2;
     std::vector<int16_t> st(n * 2);
     for (uint32_t i = 0; i < n; ++i) {
@@ -168,13 +172,12 @@ int test_dsp_24_voice_cpu_benchmark() {
 
     mm::PadParams pp = {};
     pp.level = 0.20f;
-    pp.tune_semi = 3.5f;   // Forces 4-pt Cubic Hermite on all 24 voices!
-    pp.lpf_norm = 0.62f;   // Forces per-voice Cytomic SVF on all 24 voices!
-    pp.hpf_norm = 0.18f;   // Forces per-voice HPF on all 24 voices!
+    pp.tune_semi = 3.5f;
+    pp.lpf_norm = 0.62f;
+    pp.hpf_norm = 0.18f;
     pp.mute_group = -1;
     pp.track_idx = 1;
 
-    // Render 60 seconds of worst-case 24-voice stereo audio
     constexpr int kTotalSec = 60;
     constexpr int kBlocks = (44100 * kTotalSec) / 128;
     float ol[128], orr[128];
@@ -196,154 +199,280 @@ int test_dsp_24_voice_cpu_benchmark() {
     return 0;
 }
 
-int test_studio_chapters_0_and_1_and_persistence() {
+int test_ableton_lessons_and_playground() {
     static mm::Studio st;
     static uint32_t fb[mm::kScreenW * mm::kScreenH];
+    uint8_t pad_leds[mm::kNumPads][3];
+    uint8_t btn_leds[static_cast<int>(mm::Button::Count)];
+
     st.init();
     CHECK(st.load_course_from_dir("courses/01-mpc-fundamentals"));
     CHECK(st.samples().is_loaded(0));  // Real acoustic kick
     CHECK(st.samples().is_loaded(3));  // Real 1977 Fender Rhodes Dm9
-    CHECK(st.samples().is_loaded(16)); // Real 90 BPM stereo Soul bed
-    CHECK(st.samples().is_loaded(26)); // Straight 50% demo
-    CHECK(st.samples().is_loaded(27)); // Swung 60% demo
 
-    // Play-First: boots straight into Console View!
-    CHECK(st.view() == mm::ViewMode::Console);
-    CHECK(st.chapter_idx() == 0);
+    // -------------------------------------------------------------------------
+    // Lesson 1.1: Meet the Sounds — ZERO jargon, 0 knobs, dark unused buttons & pads!
+    // -------------------------------------------------------------------------
+    CHECK(st.view() == mm::ViewMode::Lesson);
+    CHECK(st.theme() == mm::UiTheme::StudioSlate);
+    CHECK(st.font_size() == mm::FontSize::Large);
+    CHECK(st.lesson_idx() == 0);
+    {
+        mm::ChromeSpec ch;
+        st.active_chrome(ch);
+        CHECK(ch.knob_count == 0);
+        CHECK((ch.top_badges & mm::kTopBpm) == 0);
+        CHECK((ch.top_badges & mm::kTopQuantize) == 0);
+        CHECK((ch.top_badges & mm::kTopSwing) == 0);
+    }
+    st.get_pad_leds_127(pad_leds);
+    CHECK(pad_leds[0][0] > 0); // P1 Kick lit
+    CHECK(pad_leds[3][2] > 0); // P4 Rhodes lit
+    for (int p = 4; p < 16; ++p) {
+        CHECK(pad_leds[p][0] == 0 && pad_leds[p][1] == 0 && pad_leds[p][2] == 0); // P5..P16 100% OFF!
+    }
+    st.get_button_leds(btn_leds);
+    CHECK(btn_leds[static_cast<int>(mm::Button::SeqRecord)] == 0);
+    CHECK(btn_leds[static_cast<int>(mm::Button::Erase)] == 0);
+    CHECK(btn_leds[static_cast<int>(mm::Button::Mute)] == 0);
     mm::render_studio_frame(st, fb);
 
-    // Book View on-demand via B1 + embedded A/B audio demo
-    st.on_button(mm::Button::B1, true);
-    CHECK(st.view() == mm::ViewMode::Guide);
-    st.on_button(mm::Button::B2, true);
-    CHECK(st.active_demo_ab() == 0);
-    st.on_button(mm::Button::B2, true);
-    CHECK(st.active_demo_ab() == 1);
-    mm::render_studio_frame(st, fb);
-    st.on_button(mm::Button::B3, true); // Back to Console
-    CHECK(st.view() == mm::ViewMode::Console);
+    // Tap all 4 kit pads -> completes Lesson 1.1!
+    for (int p = 0; p < 4; ++p) st.on_pad(p, 110, true);
+    CHECK(st.widget_state().goal_met);
+    CHECK((st.profile().completed_mask & (1u << 0)) != 0);
 
-    // Chapter 0: record sustained Kick (Bar 1 & 2), Snare (Bar 1 & 2), and 8th Hats via SEQ REC!
+    // Open WhyCard via WheelPush and toggle Font Size via B2!
+    st.on_button(mm::Button::WheelPush, true);
+    CHECK(st.view() == mm::ViewMode::WhyCard);
+    mm::render_studio_frame(st, fb);
+    st.on_button(mm::Button::B2, true); // Large -> XL (16px)
+    CHECK(st.font_size() == mm::FontSize::ExtraLarge);
+    mm::render_studio_frame(st, fb);
+    st.on_button(mm::Button::B2, true); // XL -> Normal
+    st.on_button(mm::Button::B2, true); // Normal -> Large
+    st.on_button(mm::Button::B3, true); // Back to Lesson
+    CHECK(st.view() == mm::ViewMode::Lesson);
+
+    // -------------------------------------------------------------------------
+    // Lesson 1.2: The Kick Pulse (Option 1: 1 Beat per Row -> ONLY Col 0 lit!)
+    // -------------------------------------------------------------------------
+    st.on_button(mm::Button::B3, true); // Next -> 1.2
+    CHECK(st.lesson_idx() == 1);
+    st.get_pad_leds_127(pad_leds);
+    // Col 0 = P13 (12), P9 (8), P5 (4), P1 (0). Non-Col-0 pads MUST be OFF!
+    CHECK(pad_leds[12][0] > 0);
+    CHECK(pad_leds[13][0] == 0 && pad_leds[13][1] == 0 && pad_leds[13][2] == 0);
+    CHECK(pad_leds[1][0] == 0 && pad_leds[1][1] == 0 && pad_leds[1][2] == 0);
+    // Tap P9 (pad 8 = Beat 2 = step 4) and P1 (pad 0 = Beat 4 = step 12) -> Four-on-the-Floor!
+    st.on_pad(8, 110, true);
+    st.on_pad(0, 110, true);
+    CHECK(st.has_step_for_slot(0, 0));
+    CHECK(st.has_step_for_slot(4, 0));
+    CHECK(st.has_step_for_slot(8, 0));
+    CHECK(st.has_step_for_slot(12, 0));
+    CHECK(st.is_playing());
+    CHECK(st.widget_state().goal_met);
+    mm::render_studio_frame(st, fb);
+
+    // -------------------------------------------------------------------------
+    // Lesson 1.3: Backbeat Snare (Carries Kick forward! Snare on Rows 2 & 4!)
+    // -------------------------------------------------------------------------
+    st.on_button(mm::Button::B3, true); // Next -> 1.3
+    CHECK(st.lesson_idx() == 2);
+    CHECK(st.has_step_for_slot(0, 0));  // Kick carried forward!
+    CHECK(st.widget_state().active_lane == 1); // Starts on Snare!
+    st.on_pad(8, 115, true); // Row 2 Col 0 (P9) = Beat 2 Snare (step 4)
+    st.on_pad(0, 115, true); // Row 4 Col 0 (P1) = Beat 4 Snare (step 12)
+    CHECK(st.has_step_for_slot(4, 1));
+    CHECK(st.has_step_for_slot(12, 1));
+    CHECK(st.widget_state().goal_met);
+    mm::render_studio_frame(st, fb);
+
+    // -------------------------------------------------------------------------
+    // Lesson 1.4: Hi-Hats & Genres (Subdiv 8 -> Cols 0 & 2 lit, B2 Genre recipes!)
+    // -------------------------------------------------------------------------
+    st.on_button(mm::Button::B3, true); // Next -> 1.4
+    CHECK(st.lesson_idx() == 3);
+    st.on_button(mm::Button::B2, true); // Load Boom-Bap genre preset!
+    CHECK(st.widget_state().goal_met);
+    mm::render_studio_frame(st, fb);
+
+    // -------------------------------------------------------------------------
+    // Lesson 1.5: Tempo (BPM) — First time BPM appears, Wheel & K1 instant change!
+    // -------------------------------------------------------------------------
+    st.on_button(mm::Button::B3, true); // Next -> 1.5
+    CHECK(st.lesson_idx() == 4);
+    {
+        mm::ChromeSpec ch;
+        st.active_chrome(ch);
+        CHECK((ch.top_badges & mm::kTopBpm) != 0);
+        CHECK(ch.knob_count == 1);
+    }
+    float b0 = st.bpm();
+    st.on_button(mm::Button::B2, true); // First B2 -> 124 House!
+    CHECK(st.bpm() >= 120.0f && st.bpm() != b0);
+    st.on_encoder(5); // +10 BPM immediately via Wheel!
+    CHECK(st.bpm() >= 130.0f);
+    CHECK(st.widget_state().goal_met);
+    mm::render_studio_frame(st, fb);
+
+    // -------------------------------------------------------------------------
+    // Lesson 1.6: 16th Bounce & Swing (All 16 pads, Wheel dials Swing!)
+    // -------------------------------------------------------------------------
+    st.on_button(mm::Button::B3, true); // Next -> 1.6
+    CHECK(st.lesson_idx() == 5);
+    st.on_encoder(10); // Dial Swing from 50% -> 60%
+    CHECK(st.swing_pct() >= 58.0f);
+    CHECK(st.widget_state().goal_met);
+    mm::render_studio_frame(st, fb);
+
+    // -------------------------------------------------------------------------
+    // Lesson 1.7: Play It Live & Snap (Live SEQ REC + Quantize)
+    // -------------------------------------------------------------------------
+    st.on_button(mm::Button::B3, true); // Next -> 1.7
+    CHECK(st.lesson_idx() == 6);
+    CHECK(!st.has_recorded_notes());
+    CHECK(st.swing_pct() == 50.0f);
     st.on_button(mm::Button::Shift, true);
-    st.on_pad(3, 100, true); // SHIFT + P4 -> Count-In OFF for deterministic test timing
+    st.on_pad(3, 100, true); // SHIFT + P4 Count-In OFF
     st.on_button(mm::Button::Shift, false);
-    CHECK(!st.count_in_on());
-
     st.on_button(mm::Button::SeqRecord, true);
     CHECK(st.is_playing() && st.is_recording());
-
-    // Record across 2 bars (8 beats at 90 BPM = 5.33s)
-    const float hits[][3] = {
-        {0.0f, 0, 118}, {1.0f, 1, 114}, {2.0f, 0, 110}, {3.0f, 1, 116},
-        {4.0f, 0, 116}, {5.0f, 1, 112}, {6.0f, 0, 108}, {7.0f, 1, 118},
-        {0.0f, 2, 96},  {0.5f, 2, 62},  {1.5f, 2, 60},  {2.5f, 2, 64},
-        {4.0f, 2, 94},  {4.5f, 2, 58},  {5.5f, 2, 62},  {6.5f, 2, 64},
-    };
-    bool done[16] = {};
-    for (int step = 0; step < 560; ++step) {
-        st.tick(0.01f);
-        for (int i = 0; i < 16; ++i) {
-            if (!done[i] && st.song_beat() >= hits[i][0]) {
-                done[i] = true;
-                st.on_pad(static_cast<int>(hits[i][1]), static_cast<uint8_t>(hits[i][2]), true);
-            }
-        }
+    for (int i = 0; i < 4; ++i) {
+        st.tick(0.16f);
+        st.on_pad(i & 1, 112, true);
     }
-
-    // Undo (SHIFT + -) and Redo (SHIFT + +) preserve recorded groove cleanly
-    st.on_button(mm::Button::Shift, true);
-    st.on_button(mm::Button::Minus, true);
-    st.on_button(mm::Button::Plus, true);
-    st.on_button(mm::Button::Shift, false);
-
-    // Check View -> Chapter 0 Mastered!
-    st.on_button(mm::Button::B3, true);
-    CHECK(st.view() == mm::ViewMode::Check);
-    CHECK(st.report().mastered);
-    CHECK((st.profile().mastered_mask & 1u) != 0);
+    CHECK(st.widget_state().goal_met);
     mm::render_studio_frame(st, fb);
 
-    // Advance to Chapter 1 (your Ch.0 beat carries forward!)
-    st.on_button(mm::Button::B3, true);
-    CHECK(st.chapter_idx() == 1);
-    CHECK(st.view() == mm::ViewMode::Console);
+    // -------------------------------------------------------------------------
+    // Unit 2: Shape Sound (2.1 Filter, 2.2 Envelope, 2.3 Space Reverb & Echo)
+    // -------------------------------------------------------------------------
+    st.on_button(mm::Button::B3, true); // 2.1 Low-Pass Filter
+    CHECK(st.lesson_idx() == 7);
+    st.on_encoder(-10); // Sweep Cutoff down!
+    CHECK(st.master_lpf() < 0.60f);
+    CHECK(st.widget_state().goal_met);
+    st.tick(0.05f);
+    mm::render_studio_frame(st, fb);
 
-    // Add 16th-note offbeats ('e' and 'a' at beat 0.75 & 3.75) in Chapter 1
-    st.on_button(mm::Button::Stop, true);
-    st.on_button(mm::Button::SeqRecord, true);
-    bool s1 = false, s2 = false;
-    for (int step = 0; step < 400; ++step) {
-        st.tick(0.01f);
-        if (!s1 && st.song_beat() >= 0.75f) { s1 = true; st.on_pad(0, 92, true); }
-        if (!s2 && st.song_beat() >= 3.75f) { s2 = true; st.on_pad(2, 74, true); }
+    st.on_button(mm::Button::B3, true); // 2.2 Attack & Decay Envelope
+    CHECK(st.lesson_idx() == 8);
+    st.on_encoder(10); // Raise Attack!
+    CHECK(st.synth_attack_ms() > 100.0f);
+    CHECK(st.widget_state().goal_met);
+    st.on_pad(0, 108, true);
+    st.tick(0.05f);
+    mm::render_studio_frame(st, fb);
+
+    st.on_button(mm::Button::B3, true); // 2.3 Space: Reverb & Echo
+    CHECK(st.lesson_idx() == 9);
+    st.on_encoder(8); // Raise Delay Echo!
+    CHECK(st.widget_state().goal_met);
+    st.tick(0.05f);
+    mm::render_studio_frame(st, fb);
+
+    // -------------------------------------------------------------------------
+    // MPC Playground (Full 4-Track Studio, Step Cursor ERASE, SHIFT+P14, .mpm & WAV!)
+    // -------------------------------------------------------------------------
+    st.on_button(mm::Button::B3, true); // -> Lesson 10: MPC Playground
+    CHECK(st.lesson_idx() == 10);
+    CHECK(st.active_lesson().widget == mm::WidgetKind::Playground);
+
+    // Put a Kick on step 0 and Snare on step 4, verify Step Cursor ERASE deletes step 4 ONLY!
+    st.set_playing(false);
+    st.clear_active_sequence();
+    st.apply_ascii_lane(0, "x.......x.......");
+    st.apply_ascii_lane(1, "....x.......x...");
+    CHECK(st.has_step_for_slot(0, 0));
+    CHECK(st.has_step_for_slot(4, 1));
+    for (int k = 0; k < 4; ++k) {
+        st.on_button(mm::Button::Plus, true);
+        st.on_button(mm::Button::Plus, false);
     }
+    CHECK(st.edit_step() == 4);
+    st.on_button(mm::Button::Erase, true);
+    st.on_button(mm::Button::Erase, false);
+    CHECK(!st.has_step_for_slot(4, 1)); // Erased exact step we stood on!
+    CHECK(st.has_step_for_slot(0, 0));  // Other steps untouched!
+    // SHIFT + (-) restores cleanly!
+    st.on_button(mm::Button::Shift, true);
+    st.on_button(mm::Button::Minus, true);
+    st.on_button(mm::Button::Shift, false);
+    CHECK(st.has_step_for_slot(4, 1));
 
-    // Open official SHIFT+P14 Time Correct and verify Knob Pickup soft-takeover on K3 Swing!
+    // Official SHIFT+P14 Time Correct + Knob Pickup soft-takeover on K3 Swing!
+    st.set_swing_pct(50.0f);
     st.on_button(mm::Button::Shift, true);
     st.on_pad(13, 100, true);
     st.on_button(mm::Button::Shift, false);
     CHECK(st.console_mode() == mm::ConsoleMode::TimeCorrect);
-    CHECK(!st.knob_pickup(2).hooked); // Physical pot at 64 != 50% (0.0) -> unhooked!
-    st.on_knob(mm::Knob::K3, 100);    // Jump away without crossing 0.0 -> MUST NOT jump Swing!
+    CHECK(!st.knob_pickup(2).hooked);
+    st.on_knob(mm::Knob::K3, 100); // Away from target -> MUST NOT jump!
     CHECK(st.swing_pct() == 50.0f);
-    st.on_knob(mm::Knob::K3, 0);      // Catch up to target -> hooks!
+    st.on_knob(mm::Knob::K3, 0);   // Catch target -> hooks!
     CHECK(st.knob_pickup(2).hooked);
-    st.on_knob(mm::Knob::K3, 72);     // Smoothly dials Swing to ~60%!
+    st.on_knob(mm::Knob::K3, 72);  // Smoothly dials Swing!
     CHECK(st.swing_pct() >= 58.0f);
     mm::render_studio_frame(st, fb);
 
-    // Chapter 1 Check -> Blind Ear Commit (wrong answer keeps trying, right answer B locks Mastery!)
-    st.on_button(mm::Button::B3, true);
-    CHECK(st.view() == mm::ViewMode::Check);
-    CHECK(st.quiz_mode_active());
-    CHECK(st.quiz_cursor() == 0); // Starts on A (wrong!)
-    st.on_button(mm::Button::B3, true); // Commit wrong answer -> tries drops 3 -> 2
-    CHECK(st.quiz_tries_left() == 2);
-    CHECK(!st.quiz_passed());
-    st.on_button(mm::Button::B2, true); // Switch to Clip B (Swung!)
-    CHECK(st.quiz_cursor() == 1);
-    st.on_button(mm::Button::B3, true); // Commit B -> PASS + Chapter 1 Mastered!
-    CHECK(st.quiz_passed());
-    CHECK(st.report().mastered);
-    CHECK((st.profile().mastered_mask & 2u) != 0);
-    mm::render_studio_frame(st, fb);
-
-    // Render Studio Slate dark theme + Sample 2-page view + Mute view + Shelf + Settings + Credits + Power Modal
-    st.on_button(mm::Button::B1, true);
+    // Render Sample, Mute, GrooveCheck, Topics, Settings (WarmPaper + XL), PowerMenu!
     st.on_button(mm::Button::Sample, true);
-    mm::render_studio_frame(st, fb);
-    st.on_button(mm::Button::WheelPush, true); // Page 2/2
     mm::render_studio_frame(st, fb);
     st.on_button(mm::Button::Mute, true);
     mm::render_studio_frame(st, fb);
-    st.on_button(mm::Button::Shift, true);
-    st.on_pad(15, 100, true); // SHIFT + P16 Settings
-    st.on_button(mm::Button::Shift, false);
-    st.on_button(mm::Button::B3, true); // Toggle Studio Slate dark theme
-    CHECK(st.theme() == mm::UiTheme::StudioSlate);
+    st.on_button(mm::Button::B3, true); // GrooveCheck
+    CHECK(st.view() == mm::ViewMode::GrooveCheck);
     mm::render_studio_frame(st, fb);
+    st.on_button(mm::Button::B1, true); // Back to Playground
+    st.on_button(mm::Button::B1, true); // Seq
+    st.on_button(mm::Button::B1, true); // Topics
+    CHECK(st.view() == mm::ViewMode::Topics);
+    st.on_encoder(-2); // Highlight an earlier lesson in Topics
+    int sel_topic = st.topics_cursor();
+    st.on_button(mm::Button::B2, true); // Read Why -> opens selected topic's Why card!
+    CHECK(st.view() == mm::ViewMode::WhyCard);
+    CHECK(st.why_lesson_idx() == sel_topic);
+    st.on_button(mm::Button::B1, true); // Back to Topics
+    CHECK(st.view() == mm::ViewMode::Topics);
+    mm::render_studio_frame(st, fb);
+
+    // SHIFT + P16 opens Settings directly from Topics!
+    st.on_button(mm::Button::Shift, true);
+    st.on_pad(15, 100, true);
+    st.on_button(mm::Button::Shift, false);
+    CHECK(st.view() == mm::ViewMode::Settings);
+    st.on_button(mm::Button::B3, true); // Toggle WarmPaper
+    CHECK(st.theme() == mm::UiTheme::WarmPaper);
+    st.on_encoder(1); // Font Size
+    st.on_button(mm::Button::B3, true); // Large -> XL
+    CHECK(st.font_size() == mm::FontSize::ExtraLarge);
+    mm::render_studio_frame(st, fb);
+
     st.on_button(mm::Button::Power, true);
     CHECK(st.view() == mm::ViewMode::PowerMenu);
     mm::render_studio_frame(st, fb);
 
-    // Project save/reload roundtrip + offline WAV mixdown using identical DspEngine!
+    // .mpm Save/Reload + Offline WAV Mixdown + profile.json roundtrip
     CHECK(st.save_active_project("/tmp/mm_test_beat.mpm"));
     CHECK(st.export_mix_wav("/tmp/mm_test_mix.wav"));
+
     mm::Studio st2;
     st2.init();
     CHECK(st2.load_active_project("/tmp/mm_test_beat.mpm"));
     CHECK(fabsf(st2.swing_pct() - st.swing_pct()) < 0.1f);
-    CHECK(st2.active_seq().tracks[0][0].pad_mask != 0);
+    CHECK(st2.has_step_for_slot(0, 0));
 
-    // Profile JSON roundtrip
     char pbuf[512];
     size_t pn = st.export_profile_json(pbuf, sizeof(pbuf));
     CHECK(pn > 10);
     CHECK(st2.load_profile_json(pbuf, pn));
-    CHECK(st2.profile().mastered_mask == 3u);
-    CHECK(st2.theme() == mm::UiTheme::StudioSlate);
+    CHECK(st2.profile().completed_mask == st.profile().completed_mask);
+    CHECK(st2.theme() == mm::UiTheme::WarmPaper);
+    CHECK(st2.font_size() == mm::FontSize::ExtraLarge);
 
-    puts("[PASS] Studio Ch.0 & Ch.1 flow: Play-First, Swing, Knob Pickup, Blind Ear Commit, .mpm & WAV export");
+    puts("[PASS] Ableton-style v0.2.0: 10 interactive lessons, Zero-Jargon ChromeSpec, Option 1 StepGrid, SoundShaper, Playground, .mpm & WAV!");
     return 0;
 }
 
@@ -351,9 +480,9 @@ int test_studio_chapters_0_and_1_and_persistence() {
 
 int main() {
     if (test_sample_store_formats_and_memory() != 0) return 1;
-    if (test_dsp_thd_zero_and_demo_isolation() != 0) return 1;
+    if (test_dsp_thd_polyblep_and_release() != 0) return 1;
     if (test_dsp_24_voice_cpu_benchmark() != 0) return 1;
-    if (test_studio_chapters_0_and_1_and_persistence() != 0) return 1;
-    puts("ALL MPC METHOD MILESTONE 1 TESTS PASSED!");
+    if (test_ableton_lessons_and_playground() != 0) return 1;
+    puts("ALL MPC METHOD v0.2.0 TESTS PASSED!");
     return 0;
 }

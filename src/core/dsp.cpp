@@ -47,6 +47,33 @@ inline float sample_hermite_ch(const int16_t* pcm, uint8_t ch, uint8_t c,
     return (((c3 * t + c2) * t + c1) * t + c0) * (1.0f / 32768.0f);
 }
 
+inline float poly_blep(float t, float dt) {
+    if (dt <= 0.0f) return 0.0f;
+    if (t < dt) {
+        t /= dt;
+        return t + t - t * t - 1.0f;
+    }
+    if (t > 1.0f - dt) {
+        t = (t - 1.0f) / dt;
+        return t * t + t + t + 1.0f;
+    }
+    return 0.0f;
+}
+
+inline float eval_synth_wave(uint8_t wave, float p, float dt) {
+    if (wave == 1) {
+        float p2 = p + 0.5f;
+        if (p2 >= 1.0f) p2 -= 1.0f;
+        float sq = (p < 0.5f ? 1.0f : -1.0f) + poly_blep(p, dt) - poly_blep(p2, dt);
+        return sq * 0.45f;
+    }
+    if (wave == 2) {
+        return sinf(kTwoPi * p) * 0.72f;
+    }
+    // Warm band-limited Sawtooth
+    return (2.0f * p - 1.0f - poly_blep(p, dt)) * 0.52f;
+}
+
 } // namespace
 
 void DspEngine::init(const SampleStore* store) {
@@ -89,6 +116,12 @@ void DspEngine::init(const SampleStore* store) {
 
     update_master_svf(1.0f, 0.14f);
     peak_meter_.store(0.0f, std::memory_order_relaxed);
+    active_env_.store(0.0f, std::memory_order_relaxed);
+    tele_lpf_.store(1.0f, std::memory_order_relaxed);
+    tele_reso_.store(0.14f, std::memory_order_relaxed);
+    tele_hpf_.store(0.0f, std::memory_order_relaxed);
+    tele_rev_.store(0.14f, std::memory_order_relaxed);
+    tele_dly_.store(0.0f, std::memory_order_relaxed);
 }
 
 void DspEngine::begin_reload() {
@@ -148,6 +181,7 @@ void DspEngine::trigger_raw(int slot, float vel_0_1, float level, float pan, int
     AudioCmd c = {};
     c.type = AudioCmdType::TriggerPad;
     c.slot = slot;
+    c.note_tag = -1;
     c.bus = bus;
     c.mute_group = mute_group;
     c.start_frame = sf;
@@ -159,7 +193,47 @@ void DspEngine::trigger_raw(int slot, float vel_0_1, float level, float pan, int
     c.attack_ms = 0.0f;
     c.decay_ms = 0.0f;
     c.lpf_norm = 1.0f;
+    c.reso_norm = 0.12f;
     c.hpf_norm = 0.0f;
+    push_cmd(c);
+}
+
+void DspEngine::trigger_synth(float freq_hz, SynthWave wave, float vel_0_1, float level,
+                              float pan, int8_t mute_group, int note_tag,
+                              float attack_ms, float decay_ms, float sustain_lvl, float release_ms,
+                              float lpf_norm, float reso_norm, bool hold_sustain) {
+    AudioCmd c = {};
+    c.type = AudioCmdType::TriggerSynth;
+    c.slot = -2;
+    c.note_tag = note_tag;
+    c.bus = 2u; // Stereo harmonic bus (feeds reverb/delay + master SVF)
+    c.synth_wave = static_cast<uint8_t>(wave);
+    c.mute_group = mute_group;
+    c.vel = clampf(vel_0_1, 0.04f, 1.0f);
+    c.level = clampf(level, 0.0f, 1.25f);
+    c.pan = clampf(pan, -1.0f, 1.0f);
+    c.rate = clampf(freq_hz, 28.0f, 4200.0f);
+    c.attack_ms = clampf(attack_ms, 1.0f, 600.0f);
+    c.decay_ms = clampf(decay_ms, 20.0f, 2500.0f);
+    c.sustain_lvl = clampf(sustain_lvl, 0.0f, 1.0f);
+    c.release_ms = clampf(release_ms, 15.0f, 1200.0f);
+    c.lpf_norm = clampf(lpf_norm, 0.0f, 1.0f);
+    c.reso_norm = clampf(reso_norm, 0.0f, 0.92f);
+    c.hpf_norm = 0.0f;
+    c.hold_sustain = hold_sustain;
+    push_cmd(c);
+}
+
+void DspEngine::release_tag(int note_tag) {
+    AudioCmd c = {};
+    c.type = AudioCmdType::ReleaseVoice;
+    c.note_tag = note_tag;
+    push_cmd(c);
+}
+
+void DspEngine::clear_fx_buffers() {
+    AudioCmd c = {};
+    c.type = AudioCmdType::ClearFxBuffers;
     push_cmd(c);
 }
 
@@ -216,6 +290,31 @@ void DspEngine::exec_cmd(const AudioCmd& c) {
     switch (c.type) {
         case AudioCmdType::TriggerPad:
             exec_trigger(c);
+            break;
+        case AudioCmdType::TriggerSynth:
+            exec_trigger_synth(c);
+            break;
+        case AudioCmdType::ReleaseVoice:
+            for (int i = 0; i < kMaxVoices; ++i) {
+                if (voices_[i].active && voices_[i].note_tag == c.note_tag) {
+                    if (voices_[i].atk_frames > 0 && voices_[i].frames_played < voices_[i].atk_frames) {
+                        voices_[i].env_val *= static_cast<float>(voices_[i].frames_played) * voices_[i].inv_atk;
+                        voices_[i].atk_frames = 0;
+                    }
+                    voices_[i].released = true;
+                }
+            }
+            break;
+        case AudioCmdType::ClearFxBuffers:
+            memset(rev0_, 0, sizeof(rev0_));
+            memset(rev1_, 0, sizeof(rev1_));
+            memset(rev2_, 0, sizeof(rev2_));
+            memset(rev3_, 0, sizeof(rev3_));
+            rev_lp0_ = rev_lp1_ = rev_lp2_ = rev_lp3_ = 0.0f;
+            memset(dly_l_, 0, sizeof(dly_l_));
+            memset(dly_r_, 0, sizeof(dly_r_));
+            dly_lp_l_ = dly_lp_r_ = 0.0f;
+            m_ic1_l_ = m_ic2_l_ = m_ic1_r_ = m_ic2_r_ = 0.0f;
             break;
         case AudioCmdType::StopAllVoices:
             for (int i = 0; i < kMaxVoices; ++i) {
@@ -337,6 +436,71 @@ void DspEngine::exec_trigger(const AudioCmd& c) {
     }
 }
 
+void DspEngine::exec_trigger_synth(const AudioCmd& c) {
+    if (c.mute_group >= 0) {
+        for (int i = 0; i < kMaxVoices; ++i) {
+            if (voices_[i].active && voices_[i].mute_group == c.mute_group) {
+                if (voices_[i].choke_rem == 0) voices_[i].choke_rem = 132;
+                voices_[i].mute_group = -1;
+            }
+        }
+    }
+
+    int chosen = -1;
+    float best_score = -1.0f;
+    for (int i = 0; i < kMaxVoices; ++i) {
+        if (!voices_[i].active) { chosen = i; break; }
+        float score = static_cast<float>(voices_[i].frames_played);
+        if (voices_[i].released) score += 200000.0f;
+        if (voices_[i].bus == 1) score *= 0.1f; // Protect bass/bed
+        score += (1.0f - voices_[i].env_val) * 80000.0f;
+        if (score >= best_score) { best_score = score; chosen = i; }
+    }
+    if (chosen < 0) chosen = 0;
+
+    Voice& vc = voices_[chosen];
+    vc = Voice{};
+    vc.active = true;
+    vc.is_synth = true;
+    vc.synth_wave = c.synth_wave;
+    vc.slot = -2;
+    vc.note_tag = c.note_tag;
+    vc.bus = c.bus;
+    vc.mute_group = c.mute_group;
+    vc.max_frames = static_cast<uint32_t>(kSampleRate * 4);
+
+    // Subtle stereo chorus detune (+/- 4.5 cents) for rich analog warmth
+    float base_inc = c.rate / static_cast<float>(kSampleRate);
+    vc.phase_l = 0.0f;
+    vc.phase_r = 0.25f;
+    vc.phase_inc_l = base_inc * 0.9974f;
+    vc.phase_inc_r = base_inc * 1.0026f;
+
+    float vn = c.vel;
+    float vcurve = 0.14f + 0.86f * vn;
+    float angle = (c.pan + 1.0f) * 0.25f * kPi;
+    float g = c.level * vcurve * 0.72f;
+    vc.gain_l = g * cosf(angle);
+    vc.gain_r = g * sinf(angle);
+
+    vc.atk_frames = static_cast<uint32_t>(clampf(c.attack_ms, 1.0f, 600.0f) * 0.001f * kSampleRate);
+    vc.inv_atk = (vc.atk_frames > 0) ? (1.0f / static_cast<float>(vc.atk_frames)) : 0.0f;
+    vc.decay_frames = static_cast<uint32_t>(clampf(c.decay_ms, 20.0f, 2500.0f) * 0.001f * kSampleRate);
+    vc.decay_mul = powf(0.001f, 1.0f / static_cast<float>(vc.decay_frames));
+    uint32_t rel_frames = static_cast<uint32_t>(clampf(c.release_ms, 15.0f, 1200.0f) * 0.001f * kSampleRate);
+    vc.rel_mul = powf(0.001f, 1.0f / static_cast<float>(rel_frames > 0 ? rel_frames : 1u));
+    vc.sustain_lvl = c.sustain_lvl;
+    vc.hold_sustain = c.hold_sustain;
+    vc.released = false;
+    vc.env_val = 1.0f;
+
+    if (c.lpf_norm < 0.99f) {
+        vc.use_lpf = true;
+        compute_svf_coeffs(norm_to_lpf_hz(c.lpf_norm), c.reso_norm,
+                           vc.lpf_a1, vc.lpf_a2, vc.lpf_a3, vc.lpf_k);
+    }
+}
+
 void DspEngine::update_master_svf(float lpf_norm, float reso_norm) {
     if (fabsf_mm(lpf_norm - cached_lpf_) < 0.003f && fabsf_mm(reso_norm - cached_reso_) < 0.005f) {
         return;
@@ -360,6 +524,7 @@ void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
     drain_cmds();
 
     float block_peak = 0.0f;
+    float block_env = 0.0f;
     // Target delay = dotted 8th note (0.75 beats)
     float tgt_dly_samps = clampf((60.0f / tgt_bpm_) * 0.75f * static_cast<float>(kSampleRate),
                                  4096.0f, static_cast<float>(kDlyMax - 4));
@@ -403,27 +568,43 @@ void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
             for (int v = 0; v < kMaxVoices; ++v) {
                 Voice& vc = voices_[v];
                 if (!vc.active) continue;
-                const SampleBuffer& sb = store_->slot(vc.slot);
-                if (!sb.loaded || vc.pos_int >= sb.frames || vc.pos_int >= vc.end_frame) {
-                    vc.active = false;
-                    continue;
-                }
 
-                float sl, sr;
-                if (sb.channels == 2) {
-                    sl = sample_hermite_ch(sb.pcm.data(), 2, 0, vc.start_frame, vc.end_frame, vc.pos_int, vc.pos_frac);
-                    sr = sample_hermite_ch(sb.pcm.data(), 2, 1, vc.start_frame, vc.end_frame, vc.pos_int, vc.pos_frac);
+                float sl = 0.0f, sr = 0.0f;
+                if (vc.is_synth) {
+                    sl = eval_synth_wave(vc.synth_wave, vc.phase_l, vc.phase_inc_l);
+                    sr = eval_synth_wave(vc.synth_wave, vc.phase_r, vc.phase_inc_r);
+                    vc.phase_l += vc.phase_inc_l;
+                    if (vc.phase_l >= 1.0f) vc.phase_l -= 1.0f;
+                    vc.phase_r += vc.phase_inc_r;
+                    if (vc.phase_r >= 1.0f) vc.phase_r -= 1.0f;
                 } else {
-                    sl = sample_hermite_ch(sb.pcm.data(), 1, 0, vc.start_frame, vc.end_frame, vc.pos_int, vc.pos_frac);
-                    sr = sl;
+                    const SampleBuffer& sb = store_->slot(vc.slot);
+                    if (!sb.loaded || vc.pos_int >= sb.frames || vc.pos_int >= vc.end_frame) {
+                        vc.active = false;
+                        continue;
+                    }
+                    if (sb.channels == 2) {
+                        sl = sample_hermite_ch(sb.pcm.data(), 2, 0, vc.start_frame, vc.end_frame, vc.pos_int, vc.pos_frac);
+                        sr = sample_hermite_ch(sb.pcm.data(), 2, 1, vc.start_frame, vc.end_frame, vc.pos_int, vc.pos_frac);
+                    } else {
+                        sl = sample_hermite_ch(sb.pcm.data(), 1, 0, vc.start_frame, vc.end_frame, vc.pos_int, vc.pos_frac);
+                        sr = sl;
+                    }
                 }
 
-                // Per-voice envelope + 3 ms choke fade
+                // Per-voice ADSR envelope + 3 ms choke fade
                 float env = vc.env_val;
                 if (vc.atk_frames > 0 && vc.frames_played < vc.atk_frames) {
                     env *= static_cast<float>(vc.frames_played) * vc.inv_atk;
-                }
-                if (vc.decay_frames > 0) {
+                } else if (vc.hold_sustain) {
+                    if (vc.released || (vc.max_frames > 0 && vc.frames_played >= vc.max_frames)) {
+                        vc.env_val *= vc.rel_mul;
+                        if (vc.env_val < 0.0005f) vc.active = false;
+                    } else if (vc.decay_frames > 0) {
+                        vc.env_val = vc.sustain_lvl + (vc.env_val - vc.sustain_lvl) * vc.decay_mul;
+                    }
+                    env = vc.env_val;
+                } else if (vc.decay_frames > 0) {
                     vc.env_val *= vc.decay_mul;
                     if (vc.env_val < 0.0005f) vc.active = false;
                 }
@@ -431,6 +612,7 @@ void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
                     env *= static_cast<float>(vc.choke_rem) * (1.0f / 132.0f);
                     if (--vc.choke_rem == 0) vc.active = false;
                 }
+                if (vc.bus == 2 && env > block_env) block_env = env;
                 sl *= env;
                 sr *= env;
 
@@ -470,17 +652,27 @@ void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
                     send_dly_l += vl * 0.45f;
                     send_dly_r += vr * 0.45f;
                 } else if (vc.bus == 0) {
-                    send_rev += (vl + vr) * 0.08f;
+                    send_rev += (vl + vr) * 0.14f;
+                    if (vc.slot == 1 || vc.slot == 5 || vc.slot == 7) {
+                        send_dly_l += vl * 0.34f;
+                        send_dly_r += vr * 0.34f;
+                    }
                 }
 
                 // Advance playback cursor
                 if (vc.active) {
                     vc.frames_played++;
-                    float nf = vc.pos_frac + vc.rate;
-                    uint32_t adv = static_cast<uint32_t>(nf);
-                    vc.pos_int += adv;
-                    vc.pos_frac = nf - static_cast<float>(adv);
-                    if (vc.pos_int >= vc.end_frame) vc.active = false;
+                    if (vc.is_synth) {
+                        if (!vc.hold_sustain && vc.max_frames > 0 && vc.frames_played >= vc.max_frames) {
+                            vc.active = false;
+                        }
+                    } else {
+                        float nf = vc.pos_frac + vc.rate;
+                        uint32_t adv = static_cast<uint32_t>(nf);
+                        vc.pos_int += adv;
+                        vc.pos_frac = nf - static_cast<float>(adv);
+                        if (vc.pos_int >= vc.end_frame) vc.active = false;
+                    }
                 }
             }
 
@@ -537,21 +729,28 @@ void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
             }
             if (++dly_wr_ >= kDlyMax) dly_wr_ = 0;
 
-            // Master LPF (pure linear SVF, zero comb notch, 0.00% THD!)
+            // Master LPF (pure linear SVF with smooth bypass crossfade over [0.96, 1.00]!)
             if (do_master_lpf) {
                 float v3l = bus_l - m_ic2_l_;
                 float v1l = m_a1_ * m_ic1_l_ + m_a2_ * v3l;
                 float v2l = m_ic2_l_ + m_a2_ * m_ic1_l_ + m_a3_ * v3l;
                 m_ic1_l_ = 2.0f * v1l - m_ic1_l_;
                 m_ic2_l_ = 2.0f * v2l - m_ic2_l_;
-                bus_l = v2l;
 
                 float v3r = bus_r - m_ic2_r_;
                 float v1r = m_a1_ * m_ic1_r_ + m_a2_ * v3r;
                 float v2r = m_ic2_r_ + m_a2_ * m_ic1_r_ + m_a3_ * v3r;
                 m_ic1_r_ = 2.0f * v1r - m_ic1_r_;
                 m_ic2_r_ = 2.0f * v2r - m_ic2_r_;
-                bus_r = v2r;
+
+                if (sm_lpf_ > 0.96f) {
+                    float dry_mix = clampf((sm_lpf_ - 0.96f) / 0.032f, 0.0f, 1.0f);
+                    bus_l = v2l + (bus_l - v2l) * dry_mix;
+                    bus_r = v2r + (bus_r - v2r) * dry_mix;
+                } else {
+                    bus_l = v2l;
+                    bus_r = v2r;
+                }
             } else {
                 m_ic1_l_ *= 0.92f; m_ic2_l_ *= 0.92f;
                 m_ic1_r_ *= 0.92f; m_ic2_r_ *= 0.92f;
@@ -623,6 +822,12 @@ void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
     float prev_pk = peak_meter_.load(std::memory_order_relaxed);
     float next_pk = (block_peak > prev_pk) ? block_peak : (prev_pk * 0.88f);
     peak_meter_.store(next_pk, std::memory_order_relaxed);
+    active_env_.store(block_env, std::memory_order_relaxed);
+    tele_lpf_.store(sm_lpf_, std::memory_order_relaxed);
+    tele_reso_.store(sm_reso_, std::memory_order_relaxed);
+    tele_hpf_.store(sm_hpf_, std::memory_order_relaxed);
+    tele_rev_.store(sm_rev_, std::memory_order_relaxed);
+    tele_dly_.store(sm_dly_, std::memory_order_relaxed);
     in_render_.store(false, std::memory_order_release);
 }
 
