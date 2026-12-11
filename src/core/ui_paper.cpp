@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// ChromeSpec-driven 320x240 UI shell for MPC Method OS (Ableton-meets-MPC v3).
+// ChromeSpec-driven 320x240 UI shell for MPC Method OS (v0.3.0 Ableton-meets-MPC).
 // Strict zero-jargon rule: renders ONLY badges, knobs, and controls active in the current lesson.
 #include "ui_paper.h"
 #include "canvas.h"
@@ -72,29 +72,27 @@ void draw_top_bar_chrome(Canvas& c, const Palette& p, const Studio& s, const Chr
     const LessonSpec& l = s.active_lesson();
     char title[40];
     if (l.widget == WidgetKind::Playground) {
-        str_copy(title, sizeof(title), "MPC Playground");
+        snprintf(title, sizeof(title), "Playground (Seq %c)", 'A' + s.active_seq_idx());
     } else {
         snprintf(title, sizeof(title), "%s %s", l.code, l.title);
     }
-    c.text(kFont11B, 8, 3, title, p.ink, 148);
+    c.text(kFont11B, 8, 3, title, p.ink, 136);
 
-    // Transport pill ONLY when enabled by ChromeSpec (cleanly spaced between title & right stats!)
     if (ch.top_badges & kTopTransport) {
         if (s.is_playing() && s.song_beat() < 0.0f) {
             int cin = clampi(static_cast<int>(floorf(s.song_beat())) + 5, 1, 4);
             char mb[16];
             snprintf(mb, sizeof(mb), "Cnt %d", cin);
-            c.pill(kFont10, 152, 2, 46, 16, p.amber, p.amber, mb, p.accent_ink);
+            c.pill(kFont10, 140, 2, 42, 16, p.amber, p.amber, mb, p.accent_ink);
         } else if (s.is_recording()) {
-            c.pill(kFont10, 152, 2, 46, 16, p.rec_red, p.rec_red, "REC", p.accent_ink);
+            c.pill(kFont10, 140, 2, 42, 16, p.rec_red, p.rec_red, "REC", p.accent_ink);
         } else if (s.is_playing()) {
-            c.pill(kFont10, 152, 2, 46, 16, p.green, p.green, "PLAY", p.accent_ink);
+            c.pill(kFont10, 140, 2, 42, 16, p.green, p.green, "PLAY", p.accent_ink);
         } else {
-            c.pill(kFont10, 152, 2, 46, 16, p.inset, p.border, "READY", p.ink_dim);
+            c.pill(kFont10, 140, 2, 42, 16, p.inset, p.border, "READY", p.ink_dim);
         }
     }
 
-    // Opt-in right telemetry (zero unexplained acronyms!)
     char right[40] = {};
     if (ch.top_badges & kTopBpm) {
         char b[16];
@@ -123,7 +121,7 @@ void draw_top_bar_chrome(Canvas& c, const Palette& p, const Studio& s, const Chr
 }
 
 void draw_dynamic_knob_strip(Canvas& c, const Palette& p, const Studio& s, const ChromeSpec& ch, int y) {
-    if (ch.knob_count == 0) return; // Zero dead knobs!
+    if (ch.knob_count == 0) return;
 
     const int n = clampi(ch.knob_count, 1, 3);
     const int gap = 6;
@@ -139,17 +137,14 @@ void draw_dynamic_knob_strip(Canvas& c, const Palette& p, const Studio& s, const
         c.rect(x, y, cw, 26, kp.hooked ? p.border : p.amber);
 
         char lbl[44];
-        if (n == 1) {
-            snprintf(lbl, sizeof(lbl), "Knob 1: %s", kb.label);
-        } else {
-            snprintf(lbl, sizeof(lbl), "K%d: %s", k + 1, kb.label);
-        }
+        if (n == 1) snprintf(lbl, sizeof(lbl), "Knob 1: %s", kb.label);
+        else snprintf(lbl, sizeof(lbl), "K%d:%s", k + 1, kb.label);
 
         char vbuf[20];
         s.format_param_value(kb.param, vbuf, sizeof(vbuf));
         int vw = c.text_w(kFont11B, vbuf);
-        c.text(kFont10, x + 5, y + 2, lbl, p.ink_dim, x + cw - vw - 8);
-        c.text_right(kFont11B, x + cw - 5, y + 1, vbuf, p.ink);
+        c.text(kFont10, x + 4, y + 2, lbl, p.ink_dim, x + cw - vw - 6);
+        c.text_right(kFont11B, x + cw - 4, y + 1, vbuf, p.ink);
 
         int bx = x + 5, by = y + 17, bw = cw - 10, bh = 5;
         c.fill(bx, by, bw, bh, p.inset);
@@ -171,7 +166,6 @@ void draw_lesson_view(Canvas& c, const Palette& p, const Studio& s) {
 
     int body_y = 21;
     if (l.widget != WidgetKind::Playground) {
-        // Plain-English 2-line prompt banner (y = 21 .. 59, fits 2 full 13px lines cleanly!)
         c.fill(0, 21, kScreenW, 38, p.card_hi);
         c.fill(0, 59, kScreenW, 1, p.border);
         const AaFont& pf = (s.font_size() == FontSize::Normal) ? kFont10 : kFont13;
@@ -193,32 +187,37 @@ void draw_lesson_view(Canvas& c, const Palette& p, const Studio& s) {
 
     draw_dynamic_knob_strip(c, p, s, ch, 191);
 
+    const char* b3_lbl = ch.softkeys[2];
+    if (l.widget == WidgetKind::CompareQuiz && s.widget_state().goal_met) b3_lbl = "B3: Next >";
     bool b3_green = (l.widget != WidgetKind::Playground) && s.widget_state().goal_met;
-    draw_softkeys(c, p, ch.softkeys[0], ch.softkeys[1], ch.softkeys[2],
-                  false, false, b3_green);
+    draw_softkeys(c, p, ch.softkeys[0], ch.softkeys[1], b3_lbl, false, false, b3_green);
 }
 
 void draw_topics_view(Canvas& c, const Palette& p, const Studio& s) {
-    c.fill(0, 0, kScreenW, 22, p.card);
-    c.fill(0, 22, kScreenW, 1, p.border);
-    c.text(kFont11B, 8, 4, "MPC Method - Topics & Studio", p.ink);
-    c.text_right(kFont10, 312, 5, "SHIFT+P16: Settings", p.ink_dim);
-
     const CourseData& cd = s.course();
     int cur = s.topics_cursor();
+
+    c.fill(0, 0, kScreenW, 22, p.card);
+    c.fill(0, 22, kScreenW, 1, p.border);
+    c.text(kFont11B, 8, 4, cd.title, p.ink, 210);
+    char cnt_str[32];
+    snprintf(cnt_str, sizeof(cnt_str), "%d/%d  SHIFT+P16", cur + 1, cd.lesson_count);
+    c.text_right(kFont10, 312, 5, cnt_str, p.ink_dim);
+
     int top = (cur >= 5) ? (cur - 4) : 0;
+    const uint32_t unit_cols[6] = {p.accent, p.sky, p.green, p.amber, p.sky, p.green};
 
     for (int row = 0; row < 5 && (top + row) < cd.lesson_count; ++row) {
         int idx = top + row;
         const LessonSpec& l = cd.lessons[idx];
         int y = 27 + row * 37;
         bool sel = (idx == cur);
-        bool done = (s.profile().completed_mask & (1u << idx)) != 0;
+        bool done = (idx < 32) && ((s.profile().completed_mask & (1u << idx)) != 0);
 
         c.fill(8, y, 304, 33, sel ? p.card_hi : p.card);
         c.rect(8, y, 304, 33, sel ? p.accent : p.border);
 
-        uint32_t ucol = (l.unit_idx == 0) ? p.accent : (l.unit_idx == 1 ? p.sky : p.green);
+        uint32_t ucol = unit_cols[l.unit_idx % 6];
         c.fill(8, y, 4, 33, ucol);
 
         char tbuf[42];
@@ -257,13 +256,12 @@ void draw_why_card(Canvas& c, const Palette& p, const Studio& s) {
 
     int vis_lines = (192 - 34) / (static_cast<int>(cf.line_h) + 2);
     if (vis_lines < 1) vis_lines = 1;
-    // Measure total wrapped lines cleanly by passing a safe clamped skip
     int total = c.draw_wrapped(cf, 16, 34, 288, 34, l.why, p.ink, 999);
     int max_skip = (total > vis_lines) ? (total - vis_lines) : 0;
     int skip = clampi(s.why_scroll() * 2, 0, max_skip);
     c.draw_wrapped(cf, 16, 34, 288, 192, l.why, p.ink, skip);
     if (total > vis_lines) {
-        c.text_center(kFont10, 160, 196, "Turn Wheel to scroll  |  B2 changes font size", p.ink_dim);
+        c.text_center(kFont10, 160, 196, "Wheel or -/+ to scroll  |  B2: Font Size", p.ink_dim);
     } else {
         c.text_center(kFont10, 160, 196, "Pads stay live! Press B3 to return", p.ink_dim);
     }
@@ -301,10 +299,10 @@ void draw_groove_check(Canvas& c, const Palette& p, const Studio& s) {
 
     c.fill(8, 146, 304, 68, p.card);
     c.rect(8, 146, 304, 68, p.border);
-    char stats_ln[52];
+    char stats_ln[64];
     snprintf(stats_ln, sizeof(stats_ln), "Hits: %u (Kick:%u Snare:%u Hat:%u)  Vel: %u-%u",
              r.total_hits, r.kick_hits, r.snare_hits, r.hat_hits, r.min_vel, r.max_vel);
-    c.text(kFont10, 16, 151, stats_ln, p.ink_dim);
+    c.text(kFont10, 16, 151, stats_ln, p.ink_dim, 306);
     c.text(kFont11B, 16, 168, r.coach_1, p.ink, 306);
     c.text(kFont10, 16, 188, r.coach_2, p.ink_dim, 306);
 
@@ -333,71 +331,122 @@ void draw_settings_view(Canvas& c, const Palette& p, const Studio& s) {
         return;
     }
 
+    char pack_val[32];
+    if (s.course_pack_count() > 1) {
+        snprintf(pack_val, sizeof(pack_val), "%s (%d/%d)", s.course().id,
+                 s.active_course_pack_idx() + 1, s.course_pack_count());
+    } else {
+        str_copy(pack_val, sizeof(pack_val), s.course().id);
+    }
+
     static const char* kFontLbl[3] = {"Normal (10px)", "Large (13px)", "XL Kindle (16px)"};
-    const char* labels[8] = {
+    const char* labels[10] = {
         "Theme", "Card Font Size", "Pad Posture", "Metronome Click",
-        "Audio Credits", "Clear Active Beat", "Reset Progress", "Intro On Boot"
+        "USB SD Card Access", "Export Mix WAV", "Reset Progress",
+        "Intro On Boot", "Course Pack", "Audio Credits"
     };
-    const char* vals[8] = {
+    const char* vals[10] = {
         s.theme() == UiTheme::StudioSlate ? "Dark Slate" : "Warm Paper",
         kFontLbl[static_cast<int>(s.font_size())],
         s.layout() == PadLayout::Standard ? "Standard (Akai)" : "Mirrored (2-Hand)",
         s.metronome_on() ? "On" : "Off",
-        "View Licenses >",
-        "Tap B3 to Clear",
-        "Tap B3 Twice",
+        "Mount to PC >",
+        "Save Stereo WAV",
+        s.settings_reset_confirm() ? "CONFIRM B3!" : "Tap B3 Twice",
         s.profile().intro_dismissed == 0 ? "Show" : "Skipped",
+        pack_val,
+        "View Licenses >",
     };
 
     int cur = s.settings_cursor();
     int top = (cur >= 6) ? (cur - 5) : 0;
-    for (int row = 0; row < 6 && (top + row) < 8; ++row) {
+    for (int row = 0; row < 6 && (top + row) < 10; ++row) {
         int i = top + row;
         int y = 28 + row * 31;
         bool sel = (i == cur);
         c.fill(8, y, 304, 27, sel ? p.card_hi : p.card);
         c.rect(8, y, 304, 27, sel ? p.accent : p.border);
-        c.text(sel ? kFont11B : kFont10, 14, y + 6, labels[i], p.ink);
-        c.text_right(sel ? kFont11B : kFont10, 304, y + 6, vals[i], sel ? p.accent : p.ink_dim);
+        c.text(sel ? kFont11B : kFont10, 14, y + 6, labels[i], p.ink, 175);
+        uint32_t vc = (i == 6 && s.settings_reset_confirm()) ? p.rec_red : (sel ? p.accent : p.ink_dim);
+        c.text_right(sel ? kFont11B : kFont10, 304, y + 6, vals[i], vc);
     }
 
-    draw_softkeys(c, p, "B1: Close", "B2: Topics", "B3: Change", false, true, false);
+    draw_softkeys(c, p, "B1: Close", "B2: Topics", "B3: Select", false, true, false);
 }
 
 void draw_power_menu(Canvas& c, const Palette& p, const Studio& s) {
-    c.fill(22, 22, 276, 190, p.card);
-    c.rect(22, 22, 276, 190, p.accent);
-    c.text_center(kFont11B, 160, 30, "MPC Method - System", p.ink);
+    c.fill(18, 12, 284, 202, p.card);
+    c.rect(18, 12, 284, 202, p.accent);
+    c.text_center(kFont11B, 160, 18, "MPC Method - System", p.ink);
 
-    static const char* kOpts[5] = {
+    static const char* kOpts[6] = {
         "Stay in MPC Method",
+        "USB SD Card Access",
         "Launch Stock MPC 1.4",
         "Return to MP Selector",
         "Reboot Device",
         "Power Off Safely"
     };
-    for (int i = 0; i < 5; ++i) {
-        int y = 52 + i * 28;
+    for (int i = 0; i < 6; ++i) {
+        int y = 38 + i * 25;
         bool sel = (i == s.power_cursor());
-        c.fill(36, y, 248, 24, sel ? p.accent : p.inset);
-        c.rect(36, y, 248, 24, sel ? p.accent : p.border);
-        c.text_center(sel ? kFont11B : kFont10, 160, y + 5, kOpts[i], sel ? p.accent_ink : p.ink);
+        uint32_t bg = sel ? ((i == 1) ? p.sky : p.accent) : p.inset;
+        c.fill(32, y, 256, 21, bg);
+        c.rect(32, y, 256, 21, sel ? bg : p.border);
+        c.text_center(sel ? kFont11B : kFont10, 160, y + 4, kOpts[i], sel ? p.accent_ink : p.ink);
     }
 
     if (s.power_confirm()) {
         c.text_center(kFont11B, 160, 193, "PRESS B3 AGAIN TO CONFIRM!", p.rec_red);
     } else {
-        c.text_center(kFont10, 160, 194, "Saves profile & syncs SD cleanly", p.ink_dim);
+        c.text_center(kFont10, 160, 194, "Saves profile & Playground beat safely", p.ink_dim);
     }
 
     draw_softkeys(c, p, "B1: Stay", "B2: Power Off", "B3: Select", false, true, false);
+}
+
+void draw_usb_sd_view(Canvas& c, const Palette& p, const Studio& s) {
+    c.fill(0, 0, kScreenW, 22, p.card);
+    c.fill(0, 22, kScreenW, 1, p.border);
+    c.text(kFont11B, 10, 4, "USB SD Card Access", p.sky);
+
+    UsbSdStatus st = s.usb_sd_status();
+    const char* badge = (st == UsbSdStatus::Active) ? "ACTIVE"
+                      : (st == UsbSdStatus::Error ? "ERROR"
+                      : (st == UsbSdStatus::Reconnecting ? "REMOUNT" : "WAIT"));
+    uint32_t bcol = (st == UsbSdStatus::Active) ? p.green
+                  : (st == UsbSdStatus::Error ? p.rec_red : p.amber);
+    c.pill(kFont10, 242, 3, 70, 16, bcol, bcol, badge, p.accent_ink);
+
+    c.fill(8, 28, 304, 184, p.card);
+    c.rect(8, 28, 304, 184, bcol);
+
+    c.text_center(kFont13, 160, 38, st == UsbSdStatus::Active ? "SD CARD MOUNTED TO USB"
+                                    : (st == UsbSdStatus::Error ? "UNABLE TO MOUNT SD"
+                                    : "PREPARING SD CARD..."), bcol);
+    c.text_center(kFont10, 160, 60, s.usb_sd_msg(), p.ink);
+
+    c.fill(18, 82, 284, 1, p.border);
+    c.text(kFont10, 20, 92,  "1. Plug USB-C cable into your computer", p.ink_dim);
+    c.text(kFont10, 20, 110, "2. Add courses in /MPC-Method/courses/", p.ink_dim);
+    c.text(kFont10, 20, 128, "3. Safely EJECT / umount card on computer", p.amber);
+    c.text(kFont10, 20, 146, "4. Press B3 below to reconnect to MPC", p.green);
+
+    c.fill(18, 168, 284, 1, p.border);
+    c.text_center(kFont10, 160, 178, "MPC audio is paused while card is shared over USB.", p.ink_dim);
+    c.text_center(kFont10, 160, 193, "New courses & samples reload automatically on exit.", p.sky);
+
+    bool can_exit = (st == UsbSdStatus::Active || st == UsbSdStatus::Error);
+    draw_softkeys(c, p, can_exit ? "B1: Close" : "...",
+                  "USB Mass Storage",
+                  can_exit ? "B3: Done" : "Working...",
+                  false, can_exit, st == UsbSdStatus::Active);
 }
 
 void draw_boot_splash(Canvas& c, const Palette& p, const Studio& s) {
     float prog = s.boot_progress();
     c.clear(rgb32(10, 12, 17));
 
-    // Subtle dark crimson matrix dots in background
     for (int col = 0; col < 20; ++col) {
         int x = 8 + col * 16;
         int head = static_cast<int>(prog * 220.0f + col * 31.0f) % 240;
@@ -408,7 +457,6 @@ void draw_boot_splash(Canvas& c, const Palette& p, const Studio& s) {
         }
     }
 
-    // Crisp 2x pixel-art blooming red Lotus (128x104) via Bayer 4x4 ordered dither!
     float reveal = clampf(prog * 1.85f, 0.12f, 1.0f);
     int scan_y = (prog > 0.30f && prog < 0.88f)
         ? static_cast<int>(24.0f + ((prog - 0.30f) / 0.58f) * 108.0f) : -10;
@@ -419,16 +467,15 @@ void draw_boot_splash(Canvas& c, const Palette& p, const Studio& s) {
         c.fill(96, scan_y + 1, 128, 1, p.amber);
     }
 
-    c.text_center(kFont13, 160, 136, "MPC METHOD OS  v0.2.1", p.ink);
+    c.text_center(kFont13, 160, 136, "MPC METHOD OS  v0.3.0", p.ink);
     if (prog < 0.35f) {
         c.text_center(kFont10, 160, 158, "Starting AC50 Display & Soft-Start Audio...", p.ink_dim);
     } else if (prog < 0.78f) {
-        c.text_center(kFont10, 160, 158, "Loading 1977 Fender Rhodes & Studio Kit...", p.sky);
+        c.text_center(kFont10, 160, 158, "Loading 1977 Fender Rhodes & 5-Unit Course...", p.sky);
     } else {
         c.text_center(kFont10, 160, 158, "Ready! Tap any pad to skip", p.green);
     }
 
-    // Terracotta progress bar
     c.fill(44, 184, 232, 8, p.card);
     c.rect(44, 184, 232, 8, p.accent);
     c.fill(46, 186, clampi(static_cast<int>(228.0f * prog), 4, 228), 4, p.accent);
@@ -438,24 +485,22 @@ void draw_welcome_view(Canvas& c, const Palette& p, const Studio& s) {
     c.fill(0, 0, kScreenW, 22, p.card);
     c.fill(0, 22, kScreenW, 1, p.border);
     c.text(kFont11B, 10, 4, "Welcome to MPC Method", p.accent);
-    c.text_right(kFont10, 312, 5, "v0.2.1", p.ink_dim);
+    c.text_right(kFont10, 312, 5, "v0.3.0", p.ink_dim);
 
-    // Mini 1x Lotus emblem + warm welcome card (y = 28..214)
     c.fill(8, 28, 304, 186, p.card);
     c.rect(8, 28, 304, 186, p.border);
 
-    draw_lotus_sprite(c, 16, 36, 1, 1.0f, -10); // Crisp 64x52 emblem!
+    draw_lotus_sprite(c, 16, 36, 1, 1.0f, -10);
     c.text(kFont13, 90, 38, "Learn Beats & Sound", p.ink);
     c.draw_wrapped(kFont10, 90, 58, 214, 96,
-                   "Step-by-step interactive lessons on your MPC. One concept at a time.",
+                   "5 units from first kick to chopping, bass, song drops & full MPC studio.",
                    p.ink_dim, 0, 1);
 
     c.fill(16, 98, 288, 1, p.border);
 
-    // 3 ultra-clear control rules so nothing feels mysterious!
     c.fill(16, 108, 6, 6, p.accent);
     c.text(kFont11B, 28, 104, "Pads", p.ink);
-    c.text(kFont10, 104, 105, "= Play sounds or toggle beat steps", p.ink_dim);
+    c.text(kFont10, 104, 105, "= Play sounds, scales, chops & steps", p.ink_dim);
 
     c.fill(16, 130, 6, 6, p.sky);
     c.text(kFont11B, 28, 126, "Wheel", p.ink);
@@ -463,11 +508,11 @@ void draw_welcome_view(Canvas& c, const Palette& p, const Studio& s) {
 
     c.fill(16, 152, 6, 6, p.amber);
     c.text(kFont11B, 28, 148, "K1 - K3", p.ink);
-    c.text(kFont10, 104, 149, "= Live BPM, Swing, Filter & Space FX", p.ink_dim);
+    c.text(kFont10, 104, 149, "= Live BPM, Swing, Filter, Trim & FX", p.ink_dim);
 
     c.fill(16, 174, 288, 1, p.border);
-    c.text_center(kFont10, 160, 182, "B1 opens Topics & Playground   |   SHIFT+P16: Settings", p.ink_dim);
-    c.text_center(kFont10, 160, 197, "Press Power anytime to return to Stock MPC 1.4", p.ink_dim);
+    c.text_center(kFont10, 160, 182, "B1: All 5 Units & Playground   |   SHIFT+P16: Settings", p.ink_dim);
+    c.text_center(kFont10, 160, 197, "Press Power for USB SD Mount or Stock MPC 1.4", p.ink_dim);
 
     bool hide_next = (s.profile().intro_dismissed != 0);
     draw_softkeys(c, p, "B1: Topics",
@@ -492,6 +537,7 @@ void render_studio_frame(const Studio& s, uint32_t* fb_xrgb8888) {
         case ViewMode::GrooveCheck: draw_groove_check(c, p, s); break;
         case ViewMode::Settings:    draw_settings_view(c, p, s); break;
         case ViewMode::PowerMenu:   draw_power_menu(c, p, s); break;
+        case ViewMode::UsbSdAccess: draw_usb_sd_view(c, p, s); break;
     }
 
     if (s.toast_timer() > 0.0f && s.toast_text()[0]) {
@@ -500,7 +546,6 @@ void render_studio_frame(const Studio& s, uint32_t* fb_xrgb8888) {
             c.rect(4, 23, 312, 34, p.accent);
             c.text_center(kFont11B, 160, 32, s.toast_text(), p.bg);
         } else {
-            // In Playground / Settings / WhyCard / Topics, show bottom toast above softkeys so Row 0 stays visible
             c.fill(10, 196, 300, 20, p.ink);
             c.rect(10, 196, 300, 20, p.accent);
             c.text_center(kFont10, 160, 199, s.toast_text(), p.bg);

@@ -40,6 +40,8 @@ struct Voice {
     float rel_mul = 0.9985f;
     bool hold_sustain = false;
     bool released = false;
+    bool trim_fade_in = false;
+    bool trim_fade_out = false;
     uint16_t choke_rem = 0;
 
     // Cached per-voice LPF + HPF Cytomic SVF (zero per-sample tanf!)
@@ -144,6 +146,19 @@ public:
     void set_master_volume(float vol_0_1);
     void set_master_fx(float lpf_norm, float reso_norm, float hpf_norm, float rev_send, float dly_send, float bpm);
     void request_fade_out() { fade_out_req_.store(true, std::memory_order_release); }
+    void reset_fade_in() {
+        fade_out_req_.store(false, std::memory_order_release);
+        faded_out_.store(false, std::memory_order_release);
+        io_fade_ = 0.0f;
+        sm_vol_ = 0.0f;
+    }
+    void skip_startup_fade() {
+        fade_out_req_.store(false, std::memory_order_release);
+        faded_out_.store(false, std::memory_order_release);
+        io_fade_ = 1.0f;
+        sm_vol_ = master_vol_;
+    }
+    bool is_faded_out() const { return faded_out_.load(std::memory_order_acquire); }
 
     // Audio render (call from ALSA thread OR offline renderer)
     void render_f32(float* out_l, float* out_r, int frames);
@@ -159,7 +174,7 @@ public:
     float master_dly_send() const { return tele_dly_.load(std::memory_order_relaxed); }
 
 private:
-    static constexpr uint32_t kCmdCap = 256; // Power of 2
+    static constexpr uint32_t kCmdCap = 512; // Power of 2
     void push_cmd(const AudioCmd& c);
     void drain_cmds();
     void exec_cmd(const AudioCmd& c);
@@ -183,6 +198,8 @@ private:
     float sm_vol_ = 0.0f;
     float io_fade_ = 0.0f;
     std::atomic<bool> fade_out_req_{false};
+    std::atomic<bool> faded_out_{false};
+    int steal_cursor_ = 0;
 
     // Master FX targets & smoothed values
     float tgt_lpf_ = 1.0f;

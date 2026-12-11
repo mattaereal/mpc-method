@@ -15,6 +15,8 @@ class Studio {
 public:
     void init();
     bool load_course_from_dir(const char* course_dir);
+    int scan_courses_dir(const char* courses_dir);
+    bool switch_course_pack(int pack_idx);
 
     // Hardware / Platform inputs (unchanged API for AC50 platform layer)
     void on_pad(int pad, uint8_t velocity, bool pressed);
@@ -33,7 +35,7 @@ public:
     void get_pad_leds_127(uint8_t out_rgb[kNumPads][3]) const;
     void get_button_leds(uint8_t out_btn[static_cast<int>(Button::Count)]) const;
 
-    // Persistence hooks
+    // Persistence & Platform hooks
     bool load_profile_json(const char* json, size_t len);
     size_t export_profile_json(char* out, size_t cap) const;
     bool consume_profile_dirty();
@@ -41,9 +43,18 @@ public:
     bool load_active_project(const char* path);
     bool export_mix_wav(const char* path) const;
 
+    // Platform coordination hooks for In-OS USB SD Card Access & WAV Export
+    bool consume_usb_sd_enter();
+    bool consume_usb_sd_exit();
+    void set_usb_sd_state(UsbSdStatus st, const char* msg);
+    void finish_usb_sd_exit(bool ok, const char* msg);
+    UsbSdStatus usb_sd_status() const { return usb_sd_status_; }
+    const char* usb_sd_msg() const { return usb_sd_msg_; }
+    bool consume_export_wav_request();
+
     // Core session helpers used by IWidget implementations
     void trigger_kit_pad(int phys_pad, uint8_t velocity, bool record_if_armed = false);
-    void trigger_slot_record(int slot, uint8_t velocity, int flash_pad, bool record_if_armed);
+    bool trigger_slot_record(int slot, uint8_t velocity, int flash_pad, bool record_if_armed);
     void trigger_slot_direct(int slot, uint8_t velocity, int flash_pad = -1);
     void trigger_synth_chord(int chord_idx, SynthWave wave, float vel,
                              bool hold_sustain = false, int note_tag = -1);
@@ -97,6 +108,11 @@ public:
     const WidgetState& widget_state() const { return wstate_; }
     const IWidget* active_widget() const { return active_widget_; }
 
+    int course_pack_count() const { return course_pack_count_; }
+    int active_course_pack_idx() const { return active_course_pack_idx_; }
+    const CoursePackInfo& course_pack(int i) const { return course_packs_[clampi(i, 0, kMaxCourses - 1)]; }
+    const char* active_course_dir() const { return active_course_dir_; }
+
     ViewMode view() const { return view_; }
     ConsoleMode console_mode() const { return console_mode_; }
     void set_console_mode(ConsoleMode m);
@@ -129,6 +145,7 @@ public:
     float synth_decay_ms() const { return synth_decay_ms_; }
 
     int active_seq_idx() const { return active_seq_; }
+    void set_active_seq(int idx);
     const SequenceData& active_seq() const { return seqs_[active_seq_]; }
     SequenceData& active_seq_mut() { return seqs_[active_seq_]; }
     int edit_step() const { return edit_step_; }
@@ -157,11 +174,13 @@ public:
     int topics_cursor() const { return topics_cursor_; }
     uint8_t why_lesson_idx() const { return why_lesson_idx_; }
     int why_scroll() const { return why_scroll_; }
+    int why_max_scroll() const;
     int settings_cursor() const { return settings_cursor_; }
+    bool settings_reset_confirm() const { return settings_reset_confirm_; }
     bool credits_view() const { return credits_view_; }
     int credits_scroll() const { return credits_scroll_; }
     int power_cursor() const { return power_cursor_; }
-    bool power_confirm() const { return power_confirm_; }
+    bool power_confirm() const { return power_confirm_target_ == power_cursor_ && power_confirm_target_ >= 0; }
     ExitAction exit_action() const { return exit_action_; }
     void clear_exit_action() { exit_action_ = ExitAction::None; }
 
@@ -181,9 +200,13 @@ private:
     IWidget* widget_for(WidgetKind k);
     void push_master_fx();
     void trigger_step_audio(int step);
+    void trigger_step_slot(DspEngine& target_dsp, int step, int slot, float vf, bool bass_follow) const;
     void trigger_bed_window(DspEngine& target_dsp, float prev_beat, float cur_beat) const;
     void execute_power_selection();
     void activate_settings_row(int dir);
+    void begin_usb_sd_mode(ViewMode return_to);
+    void snapshot_playground_state();
+    void restore_playground_state();
 
     CourseData course_;
     SampleStore samples_;
@@ -191,25 +214,44 @@ private:
     UserProfile profile_;
     StudioReport report_;
 
+    CoursePackInfo course_packs_[kMaxCourses] = {};
+    int course_pack_count_ = 0;
+    int active_course_pack_idx_ = 0;
+    char active_course_dir_[256] = {};
+
     PadParams pads_[kTotalSlots];
     SequenceData seqs_[kNumSequences];
     int active_seq_ = 0;
 
+    // Dedicated Playground project buffer so Unit 1-5 lessons never corrupt autosave.mpm (fixes P0 #5!)
+    SequenceData pg_seqs_[kNumSequences] = {};
+    PadParams pg_pads_[kNumPads] = {};
+    float pg_bpm_ = 90.0f;
+    float pg_swing_ = 50.0f;
+    QuantizeStrength pg_quant_ = QuantizeStrength::Half50;
+    bool has_pg_project_ = false;
+    bool in_playground_ctx_ = false;
+
     uint8_t lesson_idx_ = 0;
     ViewMode view_ = ViewMode::Lesson;
-    ViewMode prev_view_ = ViewMode::Lesson;
+    ViewMode settings_return_view_ = ViewMode::Lesson;
+    ViewMode power_return_view_ = ViewMode::Lesson;
+    ViewMode usb_return_view_ = ViewMode::Lesson;
     ConsoleMode console_mode_ = ConsoleMode::Seq;
 
     // Static zero-heap widget instances
     PadLabWidget w_pad_lab_;
     StepGridWidget w_step_grid_;
     SoundShaperWidget w_sound_shaper_;
+    CompareQuizWidget w_compare_quiz_;
+    ArrangeSlotsWidget w_arrange_slots_;
     PlaygroundWidget w_playground_;
     IWidget* active_widget_ = nullptr;
     WidgetState wstate_;
 
     bool playing_ = false;
     bool recording_ = false;
+    bool seq_just_started_ = false;
     bool count_in_on_ = true;
     bool full_level_on_ = false;
     bool bed_muted_ = false;
@@ -241,6 +283,7 @@ private:
     bool shift_held_ = false;
     bool erase_held_ = false;
     bool erase_used_ = false;
+    bool erase_started_in_lesson_ = false;
 
     // Tap tempo
     float tap_times_[4] = {};
@@ -267,7 +310,7 @@ private:
     float pad_flash_[kNumPads] = {};
     float time_sec_ = 0.0f;
 
-    // Modals state
+    // Modals & platform requests state
     int topics_cursor_ = 0;
     uint8_t why_lesson_idx_ = 0;
     int why_scroll_ = 0;
@@ -276,8 +319,14 @@ private:
     bool credits_view_ = false;
     int credits_scroll_ = 0;
     int power_cursor_ = 1;
-    bool power_confirm_ = false;
+    int power_confirm_target_ = -1;
     ExitAction exit_action_ = ExitAction::None;
+
+    UsbSdStatus usb_sd_status_ = UsbSdStatus::Idle;
+    char usb_sd_msg_[64] = {};
+    bool usb_sd_enter_req_ = false;
+    bool usb_sd_exit_req_ = false;
+    bool export_wav_req_ = false;
 
     bool profile_dirty_ = false;
     float toast_timer_ = 0.0f;

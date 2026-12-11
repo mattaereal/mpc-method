@@ -1,5 +1,5 @@
+standard: 1
 name: MPC Method
 start: start.sh
+version: 0.3.0
 akai: 1.4.0.8
-version: 0.2.1
-quit: Power button

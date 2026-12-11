@@ -91,6 +91,8 @@ void DspEngine::init(const SampleStore* store) {
     sm_vol_ = 0.0f;
     io_fade_ = 0.0f;
     fade_out_req_.store(false, std::memory_order_release);
+    faded_out_.store(false, std::memory_order_release);
+    steal_cursor_ = 0;
     tgt_lpf_ = 1.0f; sm_lpf_ = 1.0f;
     tgt_reso_ = 0.14f; sm_reso_ = 0.14f;
     tgt_hpf_ = 0.0f; sm_hpf_ = 0.0f;
@@ -127,8 +129,8 @@ void DspEngine::init(const SampleStore* store) {
 }
 
 void DspEngine::begin_reload() {
-    reload_paused_.store(true, std::memory_order_release);
-    while (in_render_.load(std::memory_order_acquire)) {
+    reload_paused_.store(true, std::memory_order_seq_cst);
+    while (in_render_.load(std::memory_order_seq_cst)) {
         std::this_thread::yield();
     }
     for (int i = 0; i < kMaxVoices; ++i) voices_[i].active = false;
@@ -136,14 +138,19 @@ void DspEngine::begin_reload() {
 }
 
 void DspEngine::end_reload() {
-    reload_paused_.store(false, std::memory_order_release);
+    reload_paused_.store(false, std::memory_order_seq_cst);
 }
 
 void DspEngine::push_cmd(const AudioCmd& c) {
     uint32_t head = cmd_head_.load(std::memory_order_relaxed);
     uint32_t next = (head + 1u) & (kCmdCap - 1u);
     if (next == cmd_tail_.load(std::memory_order_acquire)) {
-        return; // Queue full; never block UI thread
+        // Reserve room for critical voice-stop commands by overwriting the last queued non-stop slot
+        if (c.type == AudioCmdType::ReleaseVoice || c.type == AudioCmdType::StopAllVoices) {
+            uint32_t prev = (head - 1u) & (kCmdCap - 1u);
+            cmds_[prev] = c;
+        }
+        return;
     }
     cmds_[head] = c;
     cmd_head_.store(next, std::memory_order_release);
@@ -380,16 +387,18 @@ void DspEngine::exec_trigger(const AudioCmd& c) {
         }
     }
 
-    // Choose inactive voice, else steal oldest non-bed voice
+    // Choose inactive voice, else steal oldest non-bed voice with round-robin tie-breaker
     int chosen = -1;
     uint32_t oldest = 0;
-    for (int i = 0; i < kMaxVoices; ++i) {
+    for (int step = 0; step < kMaxVoices; ++step) {
+        int i = (steal_cursor_ + step) % kMaxVoices;
         if (!voices_[i].active) { chosen = i; break; }
         bool is_long_bed = (voices_[i].end_frame - voices_[i].start_frame) > static_cast<uint32_t>(kSampleRate * 2);
         uint32_t age = voices_[i].frames_played / (is_long_bed ? 8u : 1u);
-        if (age >= oldest) { oldest = age; chosen = i; }
+        if (chosen < 0 || age > oldest) { oldest = age; chosen = i; }
     }
-    if (chosen < 0) chosen = 0;
+    if (chosen < 0) chosen = steal_cursor_;
+    steal_cursor_ = (chosen + 1) % kMaxVoices;
 
     Voice& vc = voices_[chosen];
     vc = Voice{};
@@ -399,6 +408,8 @@ void DspEngine::exec_trigger(const AudioCmd& c) {
     vc.mute_group = c.mute_group;
     vc.start_frame = sf;
     vc.end_frame = ef;
+    vc.trim_fade_in = (sf > 0);
+    vc.trim_fade_out = (ef < sb.frames);
     vc.pos_int = sf;
     vc.frames_played = 0;
     vc.pos_frac = 0.0f;
@@ -450,15 +461,17 @@ void DspEngine::exec_trigger_synth(const AudioCmd& c) {
 
     int chosen = -1;
     float best_score = -1.0f;
-    for (int i = 0; i < kMaxVoices; ++i) {
+    for (int step = 0; step < kMaxVoices; ++step) {
+        int i = (steal_cursor_ + step) % kMaxVoices;
         if (!voices_[i].active) { chosen = i; break; }
         float score = static_cast<float>(voices_[i].frames_played);
         if (voices_[i].released) score += 200000.0f;
         if (voices_[i].bus == 1) score *= 0.1f; // Protect bass/bed
         score += (1.0f - voices_[i].env_val) * 80000.0f;
-        if (score >= best_score) { best_score = score; chosen = i; }
+        if (chosen < 0 || score > best_score) { best_score = score; chosen = i; }
     }
-    if (chosen < 0) chosen = 0;
+    if (chosen < 0) chosen = steal_cursor_;
+    steal_cursor_ = (chosen + 1) % kMaxVoices;
 
     Voice& vc = voices_[chosen];
     vc = Voice{};
@@ -516,13 +529,16 @@ void DspEngine::update_master_svf(float lpf_norm, float reso_norm) {
 
 void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
     if (!out_l || !out_r || frames <= 0) return;
-    if (reload_paused_.load(std::memory_order_acquire) || !store_) {
+
+    // Dekker seq_cst guard eliminates TOCTOU race with begin_reload()
+    in_render_.store(true, std::memory_order_seq_cst);
+    if (reload_paused_.load(std::memory_order_seq_cst) || !store_) {
+        in_render_.store(false, std::memory_order_seq_cst);
         memset(out_l, 0, sizeof(float) * static_cast<size_t>(frames));
         memset(out_r, 0, sizeof(float) * static_cast<size_t>(frames));
         return;
     }
 
-    in_render_.store(true, std::memory_order_release);
     drain_cmds();
 
     float block_peak = 0.0f;
@@ -614,6 +630,16 @@ void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
                     env *= static_cast<float>(vc.choke_rem) * (1.0f / 132.0f);
                     if (--vc.choke_rem == 0) vc.active = false;
                 }
+                // Automatic 1.5ms anti-click taper on trimmed sample edges (start_frame / end_frame)
+                if (!vc.is_synth) {
+                    if (vc.trim_fade_in && vc.frames_played < 64u) {
+                        env *= static_cast<float>(vc.frames_played) * (1.0f / 64.0f);
+                    }
+                    if (vc.trim_fade_out && vc.end_frame > vc.pos_int) {
+                        uint32_t rem_s = vc.end_frame - vc.pos_int;
+                        if (rem_s < 64u) env *= static_cast<float>(rem_s) * (1.0f / 64.0f);
+                    }
+                }
                 if (vc.bus == 2 && env > block_env) block_env = env;
                 sl *= env;
                 sr *= env;
@@ -623,23 +649,23 @@ void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
                     float v3l = sl - vc.lpf_ic2_l;
                     float v1l = vc.lpf_a1 * vc.lpf_ic1_l + vc.lpf_a2 * v3l;
                     float v2l = vc.lpf_ic2_l + vc.lpf_a2 * vc.lpf_ic1_l + vc.lpf_a3 * v3l;
-                    vc.lpf_ic1_l = 2.0f * v1l - vc.lpf_ic1_l;
-                    vc.lpf_ic2_l = 2.0f * v2l - vc.lpf_ic2_l;
+                    vc.lpf_ic1_l = flush_denorm(2.0f * v1l - vc.lpf_ic1_l);
+                    vc.lpf_ic2_l = flush_denorm(2.0f * v2l - vc.lpf_ic2_l);
                     sl = v2l;
 
                     float v3r = sr - vc.lpf_ic2_r;
                     float v1r = vc.lpf_a1 * vc.lpf_ic1_r + vc.lpf_a2 * v3r;
                     float v2r = vc.lpf_ic2_r + vc.lpf_a2 * vc.lpf_ic1_r + vc.lpf_a3 * v3r;
-                    vc.lpf_ic1_r = 2.0f * v1r - vc.lpf_ic1_r;
-                    vc.lpf_ic2_r = 2.0f * v2r - vc.lpf_ic2_r;
+                    vc.lpf_ic1_r = flush_denorm(2.0f * v1r - vc.lpf_ic1_r);
+                    vc.lpf_ic2_r = flush_denorm(2.0f * v2r - vc.lpf_ic2_r);
                     sr = v2r;
                 }
 
                 // Optional per-voice HPF
                 if (vc.use_hpf) {
-                    float yl = vc.hpf_a * (vc.hpf_yl + sl - vc.hpf_xl);
+                    float yl = flush_denorm(vc.hpf_a * (vc.hpf_yl + sl - vc.hpf_xl));
                     vc.hpf_xl = sl; vc.hpf_yl = yl; sl = yl;
-                    float yr = vc.hpf_a * (vc.hpf_yr + sr - vc.hpf_xr);
+                    float yr = flush_denorm(vc.hpf_a * (vc.hpf_yr + sr - vc.hpf_xr));
                     vc.hpf_xr = sr; vc.hpf_yr = yr; sr = yr;
                 }
 
@@ -684,10 +710,10 @@ void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
                 float r1 = rev1_[rev_i1_];
                 float r2 = rev2_[rev_i2_];
                 float r3 = rev3_[rev_i3_];
-                rev_lp0_ += (r0 - rev_lp0_) * 0.42f;
-                rev_lp1_ += (r1 - rev_lp1_) * 0.42f;
-                rev_lp2_ += (r2 - rev_lp2_) * 0.42f;
-                rev_lp3_ += (r3 - rev_lp3_) * 0.42f;
+                rev_lp0_ = flush_denorm(rev_lp0_ + (r0 - rev_lp0_) * 0.42f);
+                rev_lp1_ = flush_denorm(rev_lp1_ + (r1 - rev_lp1_) * 0.42f);
+                rev_lp2_ = flush_denorm(rev_lp2_ + (r2 - rev_lp2_) * 0.42f);
+                rev_lp3_ = flush_denorm(rev_lp3_ + (r3 - rev_lp3_) * 0.42f);
                 float h0 = 0.5f * (rev_lp0_ + rev_lp1_ + rev_lp2_ + rev_lp3_);
                 float h1 = 0.5f * (rev_lp0_ - rev_lp1_ + rev_lp2_ - rev_lp3_);
                 float h2 = 0.5f * (rev_lp0_ + rev_lp1_ - rev_lp2_ - rev_lp3_);
@@ -719,8 +745,8 @@ void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
                 float frac = rpos - floorf(rpos);
                 float dl = dly_l_[r0] + (dly_l_[r1] - dly_l_[r0]) * frac;
                 float dr = dly_r_[r0] + (dly_r_[r1] - dly_r_[r0]) * frac;
-                dly_lp_l_ += (dl - dly_lp_l_) * 0.38f;
-                dly_lp_r_ += (dr - dly_lp_r_) * 0.38f;
+                dly_lp_l_ = flush_denorm(dly_lp_l_ + (dl - dly_lp_l_) * 0.38f);
+                dly_lp_r_ = flush_denorm(dly_lp_r_ + (dr - dly_lp_r_) * 0.38f);
                 dly_l_[dly_wr_] = send_dly_l + dly_lp_r_ * 0.44f;
                 dly_r_[dly_wr_] = send_dly_r + dly_lp_l_ * 0.44f;
                 bus_l += dly_lp_l_ * sm_dly_ * 0.45f;
@@ -736,14 +762,14 @@ void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
                 float v3l = bus_l - m_ic2_l_;
                 float v1l = m_a1_ * m_ic1_l_ + m_a2_ * v3l;
                 float v2l = m_ic2_l_ + m_a2_ * m_ic1_l_ + m_a3_ * v3l;
-                m_ic1_l_ = 2.0f * v1l - m_ic1_l_;
-                m_ic2_l_ = 2.0f * v2l - m_ic2_l_;
+                m_ic1_l_ = flush_denorm(2.0f * v1l - m_ic1_l_);
+                m_ic2_l_ = flush_denorm(2.0f * v2l - m_ic2_l_);
 
                 float v3r = bus_r - m_ic2_r_;
                 float v1r = m_a1_ * m_ic1_r_ + m_a2_ * v3r;
                 float v2r = m_ic2_r_ + m_a2_ * m_ic1_r_ + m_a3_ * v3r;
-                m_ic1_r_ = 2.0f * v1r - m_ic1_r_;
-                m_ic2_r_ = 2.0f * v2r - m_ic2_r_;
+                m_ic1_r_ = flush_denorm(2.0f * v1r - m_ic1_r_);
+                m_ic2_r_ = flush_denorm(2.0f * v2r - m_ic2_r_);
 
                 if (sm_lpf_ > 0.96f) {
                     float dry_mix = clampf((sm_lpf_ - 0.96f) / 0.032f, 0.0f, 1.0f);
@@ -754,19 +780,27 @@ void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
                     bus_r = v2r;
                 }
             } else {
-                m_ic1_l_ *= 0.92f; m_ic2_l_ *= 0.92f;
-                m_ic1_r_ *= 0.92f; m_ic2_r_ *= 0.92f;
+                m_ic1_l_ = flush_denorm(m_ic1_l_ * 0.92f); m_ic2_l_ = flush_denorm(m_ic2_l_ * 0.92f);
+                m_ic1_r_ = flush_denorm(m_ic1_r_ * 0.92f); m_ic2_r_ = flush_denorm(m_ic2_r_ * 0.92f);
             }
 
-            // Master HPF
+            // Master HPF (smooth crossfade over [0.01, 0.04] to prevent step click!)
             if (do_master_hpf) {
-                float yl = m_hpf_a * (m_hpf_yl_ + bus_l - m_hpf_xl_);
-                m_hpf_xl_ = bus_l; m_hpf_yl_ = yl; bus_l = yl;
-                float yr = m_hpf_a * (m_hpf_yr_ + bus_r - m_hpf_xr_);
-                m_hpf_xr_ = bus_r; m_hpf_yr_ = yr; bus_r = yr;
+                float yl = flush_denorm(m_hpf_a * (m_hpf_yl_ + bus_l - m_hpf_xl_));
+                m_hpf_xl_ = bus_l; m_hpf_yl_ = yl;
+                float yr = flush_denorm(m_hpf_a * (m_hpf_yr_ + bus_r - m_hpf_xr_));
+                m_hpf_xr_ = bus_r; m_hpf_yr_ = yr;
+                if (sm_hpf_ < 0.04f) {
+                    float wet = clampf((sm_hpf_ - 0.01f) / 0.03f, 0.0f, 1.0f);
+                    bus_l = bus_l + (yl - bus_l) * wet;
+                    bus_r = bus_r + (yr - bus_r) * wet;
+                } else {
+                    bus_l = yl;
+                    bus_r = yr;
+                }
             } else {
-                m_hpf_xl_ = bus_l; m_hpf_yl_ = 0.0f;
-                m_hpf_xr_ = bus_r; m_hpf_yr_ = 0.0f;
+                m_hpf_xl_ = bus_l; m_hpf_yl_ = flush_denorm(m_hpf_yl_ * 0.92f);
+                m_hpf_xr_ = bus_r; m_hpf_yr_ = flush_denorm(m_hpf_yr_ * 0.92f);
             }
 
             // Studio metronome click (bypasses filter so you always hear the pulse)
@@ -814,7 +848,10 @@ void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
             bool fading_out = fade_out_req_.load(std::memory_order_relaxed);
             if (fading_out) {
                 io_fade_ -= (1.0f / 1102.0f);
-                if (io_fade_ < 0.0f) io_fade_ = 0.0f;
+                if (io_fade_ <= 0.0f) {
+                    io_fade_ = 0.0f;
+                    faded_out_.store(true, std::memory_order_release);
+                }
             } else if (io_fade_ < 1.0f) {
                 io_fade_ += (1.0f / 2205.0f);
                 if (io_fade_ > 1.0f) io_fade_ = 1.0f;
@@ -841,7 +878,7 @@ void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
     tele_hpf_.store(sm_hpf_, std::memory_order_relaxed);
     tele_rev_.store(sm_rev_, std::memory_order_relaxed);
     tele_dly_.store(sm_dly_, std::memory_order_relaxed);
-    in_render_.store(false, std::memory_order_release);
+    in_render_.store(false, std::memory_order_seq_cst);
 }
 
 void DspEngine::render_s32_interleaved(int32_t* out_lr, int frames) {

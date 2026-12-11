@@ -1,0 +1,438 @@
+{
+  "id": "01-mpc-fundamentals",
+  "title": "Beats, Sound & Songcraft",
+  "author": "MPC Method",
+  "kit": [
+    { "slot": 0,  "name": "Kick",       "sample": "samples/kick_warm.wav",     "level": 0.96, "pan":  0.00, "mute_group": -1, "track": 0 },
+    { "slot": 1,  "name": "Snare",      "sample": "samples/snare_crack.wav",   "level": 0.92, "pan":  0.00, "mute_group": -1, "track": 0 },
+    { "slot": 2,  "name": "Closed Hat", "sample": "samples/hat_closed.wav",    "level": 0.78, "pan":  0.14, "mute_group":  1, "track": 0 },
+    { "slot": 3,  "name": "Rhodes",     "sample": "samples/rhodes_dm9.wav",    "level": 0.86, "pan":  0.00, "mute_group":  2, "track": 1 },
+    { "slot": 4,  "name": "808 Sub",    "sample": "samples/kick_808.wav",      "level": 0.92, "pan":  0.00, "mute_group":  3, "track": 2 },
+    { "slot": 5,  "name": "Clap",       "sample": "samples/clap_room.wav",     "level": 0.86, "pan":  0.06, "mute_group": -1, "track": 0 },
+    { "slot": 6,  "name": "Open Hat",   "sample": "samples/hat_open.wav",      "level": 0.72, "pan":  0.18, "mute_group":  1, "track": 0 },
+    { "slot": 7,  "name": "Rimshot",    "sample": "samples/rim_wood.wav",      "level": 0.80, "pan": -0.14, "mute_group": -1, "track": 3 },
+    { "slot": 8,  "name": "Low Tom",    "sample": "samples/tom_low.wav",       "level": 0.86, "pan": -0.22, "mute_group": -1, "track": 3 },
+    { "slot": 9,  "name": "Shaker",     "sample": "samples/shaker_soft.wav",   "level": 0.68, "pan": -0.20, "mute_group": -1, "track": 3 },
+    { "slot": 10, "name": "High Tom",   "sample": "samples/tom_high.wav",      "level": 0.82, "pan":  0.22, "mute_group": -1, "track": 3 },
+    { "slot": 11, "name": "Ride",       "sample": "samples/ride_jazz.wav",     "level": 0.72, "pan":  0.25, "mute_group": -1, "track": 3 },
+    { "slot": 12, "name": "Dm9",        "sample": "samples/rhodes_dm9.wav",    "level": 0.84, "pan":  0.00, "mute_group":  2, "track": 1 },
+    { "slot": 13, "name": "G13",        "sample": "samples/rhodes_g13.wav",    "level": 0.84, "pan":  0.00, "mute_group":  2, "track": 1 },
+    { "slot": 14, "name": "Cmaj9",      "sample": "samples/rhodes_cmaj9.wav",  "level": 0.84, "pan":  0.00, "mute_group":  2, "track": 1 },
+    { "slot": 15, "name": "A7alt",      "sample": "samples/rhodes_a7.wav",     "level": 0.84, "pan":  0.00, "mute_group":  2, "track": 1 },
+    { "slot": 16, "name": "Soul Bed",   "sample": "samples/bed_soul_90.wav",   "level": 0.72, "pan":  0.00, "mute_group":  4, "track": 1 },
+    { "slot": 17, "name": "Bass D",     "sample": "samples/bass_finger_d.wav", "level": 0.88, "pan":  0.00, "mute_group":  3, "track": 2 },
+    { "slot": 18, "name": "Soul 92",    "sample": "samples/bed_soul_92.wav",   "level": 0.72, "pan":  0.00, "mute_group":  4, "track": 1 },
+    { "slot": 24, "name": "Demo Dry",   "sample": "demos/ch0_drums_only.wav",  "level": 0.88, "pan":  0.00, "mute_group": -1, "track": 1 },
+    { "slot": 25, "name": "Demo Full",  "sample": "demos/ch0_full_groove.wav", "level": 0.88, "pan":  0.00, "mute_group": -1, "track": 1 },
+    { "slot": 26, "name": "Straight",   "sample": "demos/ch1_straight_50.wav", "level": 0.88, "pan":  0.00, "mute_group": -1, "track": 1 },
+    { "slot": 27, "name": "Swung 60",   "sample": "demos/ch1_swung_60.wav",    "level": 0.88, "pan":  0.00, "mute_group": -1, "track": 1 }
+  ],
+  "units": [
+    { "title": "1. Make Beats",    "subtitle": "Sounds, Grid, Tempo, Swing & Live" },
+    { "title": "2. Shape Sound",   "subtitle": "Filters, Envelopes, Reverb & Echo" },
+    { "title": "3. Notes & Bass",  "subtitle": "Scales, Chords, Bass Lock & Ear Check" },
+    { "title": "4. Sample & Chop", "subtitle": "Trim Zero-Cross, Loop Chops & Pitch Sync" },
+    { "title": "5. Song & Drops",  "subtitle": "Sequences A/B & Live Performance Drops" },
+    { "title": "MPC Playground",   "subtitle": "Full 4-Track MPC 1.4 Workstation" }
+  ],
+  "lessons": [
+    {
+      "id": "u1-01-meet-sounds",
+      "unit": 0,
+      "code": "1.1",
+      "title": "Meet the Sounds",
+      "prompt": "Tap the 4 glowing pads to hear your kit. Wheel inspects.",
+      "why": "Almost every song starts with four roles: a deep Kick for low weight, a sharp Snare in the middle, a crisp Hi-Hat for fast motion, and a warm Chord for mood. Tap Pads 1 to 4 to feel how each sits in its own frequency space. Press B2 anytime to hear all four play together.",
+      "widget": "PadLab",
+      "pad_lab_sub": "MeetSounds",
+      "bpm": 90,
+      "chrome": { "top_badges": ["Title"], "buttons": ["Play", "Stop"], "softkeys": ["B1: Topics", "B2: Hear Beat", "B3: Next >"] },
+      "goal": { "kind": "TapPads", "target_mask": 15 },
+      "lab_pads": [
+        { "slot": 0, "caption": "Low thump (foundation)" },
+        { "slot": 1, "caption": "Sharp snap (backbeat)" },
+        { "slot": 2, "caption": "Crisp tick (top motion)" },
+        { "slot": 3, "caption": "Warm keys (harmony)" }
+      ]
+    },
+    {
+      "id": "u1-02-kick-pulse",
+      "unit": 0,
+      "code": "1.2",
+      "title": "The Kick Pulse",
+      "prompt": "Each row is 1 beat. Tap the left column (1-4) for Kick.",
+      "why": "Music counts in repeating groups of four beats called a Bar: 1, 2, 3, 4. On your 4x4 pads, each row from top to bottom is one beat, and the left column marks beats 1, 2, 3, and 4. Placing a Kick on every beat makes a House pulse. Placing it on 1 and 3 leaves room for Hip-Hop bounce.",
+      "widget": "StepGrid",
+      "bpm": 104,
+      "subdivision": 4,
+      "initial_lane": 0,
+      "chrome": { "top_badges": ["Title", "Transport"], "buttons": ["Play", "Stop"], "softkeys": ["B1: Topics", "B2: Example", "B3: Next >"] },
+      "goal": { "kind": "PlaceSteps", "target_lane": 0, "min_hits": 2 },
+      "lanes": [
+        { "slot": 0, "color": 0, "name": "Kick", "starter": "x.......x......." }
+      ],
+      "presets": [
+        { "name": "Four on Floor", "bpm": 118, "patterns": ["x...x...x...x..."] },
+        { "name": "Boom-Bap 1&3",  "bpm": 92,  "patterns": ["x.......x......."] },
+        { "name": "Half-Time",     "bpm": 90,  "patterns": ["x..............."] }
+      ]
+    },
+    {
+      "id": "u1-03-backbeat-snare",
+      "unit": 0,
+      "code": "1.3",
+      "title": "Backbeat Snare",
+      "prompt": "Tap Rows 2 & 4 for Snare. Turn Wheel to switch lane.",
+      "why": "Put a Kick on beats 1 and 3 and a Snare on beats 2 and 4. That push and pull is called the Backbeat, and it anchors rock, pop, funk, house, and hip-hop. Turn the Wheel or press Minus/Plus anytime to switch between editing Snare and Kick.",
+      "widget": "StepGrid",
+      "bpm": 96,
+      "carry_pattern": true,
+      "subdivision": 4,
+      "initial_lane": 1,
+      "chrome": { "top_badges": ["Title", "Transport"], "buttons": ["Play", "Stop", "Minus", "Plus"], "softkeys": ["B1: Topics", "B2: Example", "B3: Next >"] },
+      "goal": { "kind": "PlaceSteps", "target_lane": 1, "target_mask": 4112, "min_hits": 2 },
+      "lanes": [
+        { "slot": 0, "color": 0, "name": "Kick",  "starter": "x.......x......." },
+        { "slot": 1, "color": 1, "name": "Snare", "starter": "................" }
+      ],
+      "presets": [
+        { "name": "Backbeat 2&4",  "bpm": 96,  "patterns": ["x.......x.......", "....x.......x..."] },
+        { "name": "Four on Floor", "bpm": 120, "patterns": ["x...x...x...x...", "....x.......x..."] },
+        { "name": "Dub Drop",      "bpm": 84,  "patterns": ["x...............", "........x......."] }
+      ]
+    },
+    {
+      "id": "u1-04-hihats-genres",
+      "unit": 0,
+      "code": "1.4",
+      "title": "Hi-Hats & Genres",
+      "prompt": "Col 3 is '&' (half-beat). Wheel switches lane, B2 = Genres.",
+      "why": "Splitting each beat in half gives you 8th notes: 1 & 2 & 3 & 4 &. Column 1 is the beat, and Column 3 is the '&' halfway between beats. Try B2 to switch between Boom-Bap, House, and We Will Rock You using the exact same 3 drums.",
+      "widget": "StepGrid",
+      "bpm": 92,
+      "carry_pattern": true,
+      "subdivision": 8,
+      "initial_lane": 2,
+      "chrome": { "top_badges": ["Title", "Transport"], "buttons": ["Play", "Stop", "Minus", "Plus"], "softkeys": ["B1: Topics", "B2: Genre", "B3: Next >"] },
+      "goal": { "kind": "PlaceSteps", "target_lane": 2, "min_hits": 4 },
+      "lanes": [
+        { "slot": 0, "color": 0, "name": "Kick",       "starter": "x.......x.x....." },
+        { "slot": 1, "color": 1, "name": "Snare",      "starter": "....x.......x..." },
+        { "slot": 2, "color": 2, "name": "Closed Hat", "starter": "x.o.x.o.x.o.x.o." }
+      ],
+      "presets": [
+        { "name": "Boom-Bap",         "bpm": 92,  "patterns": ["x.......x.x.....", "....x.......x...", "x.o.x.o.x.o.x.o."] },
+        { "name": "House 4/4",        "bpm": 122, "patterns": ["x...x...x...x...", "....x.......x...", "..x...x...x...x."] },
+        { "name": "We Will Rock You", "bpm": 82,  "patterns": ["x.x.....x.x.....", "....x.......x...", "................"] },
+        { "name": "Clear Hats",       "bpm": 0,   "patterns": ["x.......x.......", "....x.......x...", "................"] }
+      ]
+    },
+    {
+      "id": "u1-05-tempo-bpm",
+      "unit": 0,
+      "code": "1.5",
+      "title": "Tempo (BPM)",
+      "prompt": "BPM = speed. Turn Knob 1 for BPM, Wheel for Genre Speed.",
+      "why": "BPM measures how fast the pulse moves in Beats Per Minute. The exact same drum pattern feels laid-back at 75 BPM (Lo-Fi), head-nodding at 90 BPM (Hip-Hop), danceable at 124 BPM (House), and intense at 165 BPM (Drum & Bass). Turn Knob 1 smoothly for exact BPM, turn the Wheel to jump between genre speeds, or tap TAP TEMPO.",
+      "widget": "SoundShaper",
+      "shaper_viz": "TempoGauge",
+      "bpm": 90,
+      "carry_pattern": true,
+      "init_p1": 0.2608,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop", "TapTempo"], "knobs": [{ "param": "Bpm", "label": "Tempo (BPM)" }], "softkeys": ["B1: Topics", "B2: Speed", "B3: Next >"] },
+      "goal": { "kind": "MoveParam", "min_delta": 0.08 },
+      "shaper_presets": [
+        { "name": "124 House",  "p1": 0.5565, "p2": 0.0 },
+        { "name": "165 DnB",    "p1": 0.9130, "p2": 0.0 },
+        { "name": "75 Lo-Fi",   "p1": 0.1304, "p2": 0.0 },
+        { "name": "90 Hip-Hop", "p1": 0.2608, "p2": 0.0 }
+      ]
+    },
+    {
+      "id": "u1-06-swing-16ths",
+      "unit": 0,
+      "code": "1.6",
+      "title": "16th Bounce & Swing",
+      "prompt": "Cols 2 & 4 are 'e' & 'a'. Knob 1 = Swing, Wheel = Lane!",
+      "why": "Splitting every beat into four gives 16th notes: 1, e, &, a. Classic MPC Swing delays ONLY the 'e' and 'a' columns (Columns 2 and 4). Turn Knob 1 up to 58-64% and watch those columns pull back into classic head-nod bounce. Turn the Wheel anytime to switch between Kick, Snare, and Hat lanes.",
+      "widget": "StepGrid",
+      "bpm": 92,
+      "subdivision": 16,
+      "initial_lane": 0,
+      "show_swing": true,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm", "Swing"], "buttons": ["Play", "Stop", "Minus", "Plus"], "knobs": [{ "param": "Swing", "label": "MPC Swing" }], "softkeys": ["B1: Topics", "B2: Pattern", "B3: Next >"] },
+      "goal": { "kind": "MoveParam", "min_delta": 0.28 },
+      "lanes": [
+        { "slot": 0, "color": 0, "name": "Kick",       "starter": "x..x....x.x....x" },
+        { "slot": 1, "color": 1, "name": "Snare",      "starter": "....x.......x..." },
+        { "slot": 2, "color": 2, "name": "Closed Hat", "starter": "x.o.x.oxx.o.x.ox" }
+      ],
+      "presets": [
+        { "name": "16th Boom-Bap", "bpm": 92, "patterns": ["x..x....x.x....x", "....x.......x...", "x.o.x.oxx.o.x.ox"] },
+        { "name": "Funk Pocket",   "bpm": 96, "patterns": ["x.....x.x..x....", "....x..o....x..o", "x.oxx.oxx.oxx.ox"] },
+        { "name": "Straight 8ths", "bpm": 92, "patterns": ["x.......x.x.....", "....x.......x...", "x.o.x.o.x.o.x.o."] }
+      ]
+    },
+    {
+      "id": "u1-07-play-live-snap",
+      "unit": 0,
+      "code": "1.7",
+      "title": "Play It Live & Snap",
+      "prompt": "Press SEQ REC to play Pads 1-4. K1 = Snap, Wheel = Step.",
+      "why": "Now switch from clicking steps to playing live like a drummer! Pads 1 to 4 are Kick, Snare, Hat, and Rhodes again. Press SEQ REC to record over the warm 2-bar loop. Turn Knob 1 for Snap (Quantize: OFF, 50%, 100%). Turn the Wheel or -/+ to move the amber cursor across all 32 steps, then press ERASE to delete that step.",
+      "widget": "PadLab",
+      "pad_lab_sub": "LiveRecBridge",
+      "bpm": 90,
+      "enable_chord_bed": true,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm", "Quantize"], "buttons": ["Play", "Stop", "SeqRecord", "Erase", "Minus", "Plus"], "knobs": [{ "param": "Quantize", "label": "Snap (Quantize)" }], "softkeys": ["B1: Topics", "B2: Clear Beat", "B3: Next >"] },
+      "goal": { "kind": "RecordHits", "min_hits": 4 },
+      "lab_pads": [
+        { "slot": 0, "caption": "Kick" },
+        { "slot": 1, "caption": "Snare" },
+        { "slot": 2, "caption": "Closed Hat" },
+        { "slot": 3, "caption": "Rhodes" }
+      ]
+    },
+    {
+      "id": "u2-01-lowpass-filter",
+      "unit": 1,
+      "code": "2.1",
+      "title": "Low-Pass Filter",
+      "prompt": "Low-Pass cuts highs. K1 Cutoff, K2 Reso, Wheel = Sound.",
+      "why": "A Low-Pass Filter lets low frequencies pass and rolls off bright highs above the Cutoff point, creating that warm underwater club sound. Resonance boosts a sharp peak right at the Cutoff edge. Turn Knob 1 for Cutoff, Knob 2 for Resonance, and turn the Wheel or B2 to switch between Saw, Square, and Rhodes.",
+      "widget": "SoundShaper",
+      "shaper_viz": "FilterCurve",
+      "bpm": 94,
+      "enable_synth_loop": true,
+      "init_p1": 0.88,
+      "init_p2": 0.28,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop"], "knobs": [{ "param": "MasterLpf", "label": "Cutoff" }, { "param": "MasterReso", "label": "Resonance" }], "softkeys": ["B1: Topics", "B2: Sound", "B3: Next >"] },
+      "goal": { "kind": "MoveParam", "min_delta": 0.25 },
+      "shaper_presets": [
+        { "name": "Saw Synth",    "p1": 0.88, "p2": 0.28 },
+        { "name": "Square Synth", "p1": 0.72, "p2": 0.42 },
+        { "name": "Rhodes+Drums", "p1": 0.65, "p2": 0.22 }
+      ]
+    },
+    {
+      "id": "u2-02-attack-decay",
+      "unit": 1,
+      "code": "2.2",
+      "title": "Attack & Decay",
+      "prompt": "K1 Attack, K2 Decay shape the wave. Wheel = Preset!",
+      "why": "An Envelope shapes how loud a sound is over time. Short Attack plus short Decay turns a synth wave into a punchy funk pluck. Slow Attack plus long Decay turns the exact same sound into a floating cinematic pad. Turn Knob 1 for Attack, Knob 2 for Decay, and turn the Wheel or B2 to compare presets.",
+      "widget": "SoundShaper",
+      "shaper_viz": "EnvelopeGraph",
+      "bpm": 94,
+      "enable_synth_loop": true,
+      "init_p1": 0.05,
+      "init_p2": 0.35,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop"], "knobs": [{ "param": "SynthAttack", "label": "Attack" }, { "param": "SynthDecay", "label": "Decay" }], "softkeys": ["B1: Topics", "B2: Preset", "B3: Next >"] },
+      "goal": { "kind": "MoveParam", "min_delta": 0.22 },
+      "shaper_presets": [
+        { "name": "Tight Pluck", "p1": 0.02, "p2": 0.14 },
+        { "name": "Warm Keys",   "p1": 0.08, "p2": 0.46 },
+        { "name": "Slow Swell",  "p1": 0.72, "p2": 0.85 }
+      ]
+    },
+    {
+      "id": "u2-03-reverb-echo",
+      "unit": 1,
+      "code": "2.3",
+      "title": "Reverb & Echo",
+      "prompt": "K1 Echo repeats on beat, K2 Reverb adds room. Wheel = Space.",
+      "why": "Dry sounds sit right in your face. Delay (Echo) bounces rhythmic repeats between Left and Right speakers synced to your BPM. Reverb puts your chords and snare inside a real room or hall. Turn Knob 1 for Echo, Knob 2 for Reverb, and turn the Wheel or B2 to switch Dry, Dub, and Hall presets.",
+      "widget": "SoundShaper",
+      "shaper_viz": "SpaceTail",
+      "bpm": 90,
+      "enable_synth_loop": true,
+      "init_p1": 0.32,
+      "init_p2": 0.22,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop"], "knobs": [{ "param": "MasterDelay", "label": "Echo (Delay)" }, { "param": "MasterReverb", "label": "Reverb (Room)" }], "softkeys": ["B1: Topics", "B2: Space", "B3: Next >"] },
+      "goal": { "kind": "MoveParam", "min_delta": 0.22 },
+      "shaper_presets": [
+        { "name": "Dry Close", "p1": 0.00, "p2": 0.04 },
+        { "name": "Dub Echo",  "p1": 0.68, "p2": 0.24 },
+        { "name": "Big Hall",  "p1": 0.35, "p2": 0.78 }
+      ]
+    },
+    {
+      "id": "u3-01-pitch-scales",
+      "unit": 2,
+      "code": "3.1",
+      "title": "Pitch & Scales",
+      "prompt": "Pads 1-8 play D Minor scale (red = home D). Wheel = Sound.",
+      "why": "A Scale is a curated set of notes that always sound good together. Here Pads 1 to 8 lock to D Minor Pentatonic (D, F, G, A, C, D, F, G), just like Akai 1.4's 16 Levels Scale Mode. Red pads mark 'home' (D). Tap any order to improvise a melody, or press PLAY to jam over drums.",
+      "widget": "PadLab",
+      "pad_lab_sub": "ScalePads",
+      "bpm": 90,
+      "chrome": { "top_badges": ["Title", "Transport"], "buttons": ["Play", "Stop"], "softkeys": ["B1: Topics", "B2: Sound", "B3: Next >"] },
+      "goal": { "kind": "TapPads", "min_hits": 5 },
+      "lab_pads": [
+        { "slot": 0, "caption": "D3" }, { "slot": 1, "caption": "F3" },
+        { "slot": 2, "caption": "G3" }, { "slot": 3, "caption": "A3" },
+        { "slot": 4, "caption": "C4" }, { "slot": 5, "caption": "D4" },
+        { "slot": 6, "caption": "F4" }, { "slot": 7, "caption": "G4" }
+      ]
+    },
+    {
+      "id": "u3-02-build-chord",
+      "unit": 2,
+      "code": "3.2",
+      "title": "Build a Chord",
+      "prompt": "Tap Pads 1 to 4 to stack notes: 1 Note -> Triad -> 7th -> Dm9!",
+      "why": "One note gives a melody. Stack 3 notes (Root, 3rd, 5th) and you get a Triad. Add the 7th and 9th notes on top and suddenly you have lush Neo-Soul and House chords! Tap Pads 1 through 4 left to right and watch the piano keyboard fill in. Press B2 to hear a full 4-chord progression.",
+      "widget": "PadLab",
+      "pad_lab_sub": "ChordBuilder",
+      "bpm": 90,
+      "chrome": { "top_badges": ["Title"], "buttons": ["Play", "Stop"], "softkeys": ["B1: Topics", "B2: Hear Prog", "B3: Next >"] },
+      "goal": { "kind": "TapPads", "target_mask": 15 },
+      "lab_pads": [
+        { "slot": 0, "caption": "D Note (1 note)" },
+        { "slot": 1, "caption": "Dm Triad (3 notes)" },
+        { "slot": 2, "caption": "Dm7 (4 notes)" },
+        { "slot": 3, "caption": "Dm9 Rhodes (5 notes)" }
+      ]
+    },
+    {
+      "id": "u3-03-bass-kick-lock",
+      "unit": 2,
+      "code": "3.3",
+      "title": "Bass & Kick Lock",
+      "prompt": "Place Bass hits on the same steps as Kick for tight low-end!",
+      "why": "Great tracks glue the Bassline to the Kick drum. When Bass lands on the exact same beat as your Kick, they fuse into one punchy low-end hit. Here the Bass follows the Rhodes chord roots automatically (D, G, C, A). Place Bass hits under Beats 1 and 3, then try B2 presets.",
+      "widget": "StepGrid",
+      "bpm": 92,
+      "bass_follow_chords": true,
+      "subdivision": 8,
+      "initial_lane": 2,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop", "Minus", "Plus"], "softkeys": ["B1: Topics", "B2: Bassline", "B3: Next >"] },
+      "goal": { "kind": "PlaceSteps", "target_lane": 2, "min_hits": 3 },
+      "lanes": [
+        { "slot": 0, "color": 0, "name": "Kick",  "starter": "x.......x.x....." },
+        { "slot": 1, "color": 1, "name": "Snare", "starter": "....x.......x..." },
+        { "slot": 4, "color": 3, "name": "Bass",  "starter": "x..............." }
+      ],
+      "presets": [
+        { "name": "Kick-Locked",  "bpm": 92,  "patterns": ["x.......x.x.....", "....x.......x...", "x.......x.x....."] },
+        { "name": "Offbeat Sub",  "bpm": 92,  "patterns": ["x.......x.x.....", "....x.......x...", "x.....x.x.....x."] },
+        { "name": "House Bounce", "bpm": 120, "patterns": ["x...x...x...x...", "....x.......x...", "..x...x...x...x."] }
+      ]
+    },
+    {
+      "id": "u3-04-ear-check",
+      "unit": 2,
+      "code": "3.4",
+      "title": "Ear Training Check",
+      "prompt": "Compare A (Pad 1) vs B (Pad 2). Lock your answer with B3!",
+      "why": "Real producers trust their ears over numbers on a screen. In these three blind A/B checks, switch freely between Clip A (Pad 1) and Clip B (Pad 2), listen carefully for Swing bounce, Low-Pass warmth, and Echo space, then lock in your pick with B3 or Pad 3.",
+      "widget": "CompareQuiz",
+      "bpm": 92,
+      "quiz_rounds": 3,
+      "chrome": { "top_badges": ["Title", "Transport"], "buttons": ["Play", "Stop"], "softkeys": ["B1: Topics", "B2: A / B", "B3: Lock In"] },
+      "goal": { "kind": "PassQuiz", "min_hits": 3 }
+    },
+    {
+      "id": "u4-01-trim-dead-air",
+      "unit": 3,
+      "code": "4.1",
+      "title": "Trim Dead Air",
+      "prompt": "K1 Start, K2 End trim sample. B2 Auto-Zero removes clicks!",
+      "why": "Raw recordings often start with silence or end in mid-wave. Trimming right up to the sound's attack makes pads feel instant under your fingers. Cutting in the middle of a wave causes a loud pop; pressing B2 (Auto-Zero) snaps your start point to the nearest zero-crossing for a clean attack.",
+      "widget": "SoundShaper",
+      "shaper_viz": "WaveformTrim",
+      "bpm": 90,
+      "init_p1": 0.0,
+      "init_p2": 1.0,
+      "chrome": { "top_badges": ["Title"], "buttons": ["Play", "Stop"], "knobs": [{ "param": "PadStart", "label": "Start" }, { "param": "PadEnd", "label": "End" }], "softkeys": ["B1: Topics", "B2: Auto-Zero", "B3: Next >"] },
+      "goal": { "kind": "MoveParam", "min_delta": 0.08 },
+      "shaper_presets": [
+        { "name": "Rhodes Dm9", "p1": 0.0, "p2": 1.0 },
+        { "name": "Soul Loop",  "p1": 0.0, "p2": 1.0 },
+        { "name": "Bass Note",  "p1": 0.0, "p2": 1.0 }
+      ]
+    },
+    {
+      "id": "u4-02-chop-loop",
+      "unit": 3,
+      "code": "4.2",
+      "title": "Chop a Loop",
+      "prompt": "Pads play sliced Rhodes chops! PLAY for drums, Wheel = 4/8.",
+      "why": "Sampling changed music forever by slicing a recorded loop across pads and replaying the slices in a brand-new order, called flipping. Each pad chokes the previous chop cleanly (Mute Group) so chords never muddy together. Press PLAY for drums and try flipping Pads 1, 1, 3, 2!",
+      "widget": "PadLab",
+      "pad_lab_sub": "ChopFlip",
+      "bpm": 90,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop"], "softkeys": ["B1: Topics", "B2: Demo Flip", "B3: Next >"] },
+      "goal": { "kind": "TapPads", "min_hits": 4 },
+      "lab_pads": [
+        { "slot": 0, "caption": "Chop 1" }, { "slot": 1, "caption": "Chop 2" },
+        { "slot": 2, "caption": "Chop 3" }, { "slot": 3, "caption": "Chop 4" },
+        { "slot": 4, "caption": "Chop 5" }, { "slot": 5, "caption": "Chop 6" },
+        { "slot": 6, "caption": "Chop 7" }, { "slot": 7, "caption": "Chop 8" }
+      ]
+    },
+    {
+      "id": "u4-03-pitch-sync",
+      "unit": 3,
+      "code": "4.3",
+      "title": "Pitch & Tempo Sync",
+      "prompt": "Turn K1 Tune until the 90 BPM loop locks to 102 BPM drums!",
+      "why": "Classic MPCs match a sample's tempo to your beat just like a vinyl turntable: pitching a loop up makes it play faster and shorter; pitching down makes it slower and deeper. Turn Knob 1 Tune until the orange sample bar aligns cleanly with the green 102 BPM target (around +2.2 semitones).",
+      "widget": "SoundShaper",
+      "shaper_viz": "PitchSync",
+      "bpm": 102,
+      "init_p1": 0.5,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop"], "knobs": [{ "param": "PadTune", "label": "Loop Tune" }], "softkeys": ["B1: Topics", "B2: Snap Lock", "B3: Next >"] },
+      "goal": { "kind": "MoveParam", "min_delta": 0.06 },
+      "shaper_presets": [
+        { "name": "Original (0.0st)",   "p1": 0.5000, "p2": 0.0 },
+        { "name": "Locked (+2.2st)",    "p1": 0.5917, "p2": 0.0 },
+        { "name": "Chipmunk (+5.0st)",  "p1": 0.7083, "p2": 0.0 },
+        { "name": "Deep Chop (-3.0st)", "p1": 0.3750, "p2": 0.0 }
+      ]
+    },
+    {
+      "id": "u5-01-sequences-ab",
+      "unit": 4,
+      "code": "5.1",
+      "title": "Sequences A & B",
+      "prompt": "Pads 1-4 pick sections (Intro/A/Drop/B). Pads 5-8 mute tracks!",
+      "why": "To turn a 2-bar loop into a real song, use subtractive arrangement: build your biggest section first, then remove layers for the Intro and Drop! Tap Pads 1 to 4 to jump between sections, Pads 5 to 8 to mute/unmute tracks inside a section, or press B2 to build a fresh Chorus lift.",
+      "widget": "ArrangeSlots",
+      "arrange_mode": 0,
+      "bpm": 92,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop"], "softkeys": ["B1: Topics", "B2: Build Lift", "B3: Next >"] },
+      "goal": { "kind": "ArrangeDrop", "min_hits": 2 }
+    },
+    {
+      "id": "u5-02-perf-drop",
+      "unit": 4,
+      "code": "5.2",
+      "title": "Performance Drop",
+      "prompt": "1. Mute Drums (P1)  2. Sweep K1 Filter  3. Unmute P1 to Drop!",
+      "why": "Live MPC beat sets create huge energy without touching a computer: mute the Drums with Pad 1 to strip the tension down to chords, sweep K1 Cutoff down and K2 Echo up to build suspense, then punch Pad 1 back in on Beat 1 for the drop!",
+      "widget": "ArrangeSlots",
+      "arrange_mode": 1,
+      "bpm": 94,
+      "chrome": { "top_badges": ["Title", "Transport", "Bpm"], "buttons": ["Play", "Stop", "Mute"], "knobs": [{ "param": "MasterLpf", "label": "Filter" }, { "param": "MasterDelay", "label": "Echo" }], "softkeys": ["B1: Topics", "B2: Reset FX", "B3: Studio >"] },
+      "goal": { "kind": "ArrangeDrop", "min_hits": 3 }
+    },
+    {
+      "id": "mpc-playground",
+      "unit": 5,
+      "code": "FREE",
+      "title": "MPC Playground",
+      "prompt": "Full 4-track MPC 1.4 studio: SEQ, SAMPLE, MUTE, FX, 16LVL, CHOP.",
+      "why": "Everything you learned works together here. All 16 pads, 4 tracks (Drums, Chords, Bass, Perc), 4 Sequences (A-D via SEQ), live SEQ REC, Step Cursor ERASE (-/+), SHIFT+P14 Time Correct Swing, SAMPLE trim, MUTE deck, KNOB FX curve, 16 LEVELS scale mode, CHOP slicer, and WAV export in Settings!",
+      "widget": "Playground",
+      "bpm": 90,
+      "chrome": {
+        "top_badges": ["Title", "Transport", "Bpm", "Quantize", "Swing"],
+        "buttons": ["Play", "Stop", "SeqRecord", "Erase", "Minus", "Plus", "TapTempo", "Seq", "Sample", "Mute", "KnobFx", "SixteenLevels", "Chop", "PadBank"],
+        "knobs": [{ "param": "Quantize", "label": "Snap" }, { "param": "MasterLpf", "label": "Filt" }, { "param": "Swing", "label": "Swg" }],
+        "softkeys": ["B1: Topics", "B2: Preset", "B3: Groove"]
+      },
+      "goal": { "kind": "None" }
+    }
+  ]
+}

@@ -295,6 +295,12 @@ bool DrmDisplay::open() {
         return false;
     }
 
+    if (dumb.pitch < 320u * 4u || dumb.size < static_cast<uint64_t>(dumb.pitch) * 240u) {
+        fprintf(stderr, "drm: unexpected dumb buffer geometry pitch=%u size=%llu\n",
+                dumb.pitch, static_cast<unsigned long long>(dumb.size));
+        close();
+        return false;
+    }
     void* ptr = mmap(nullptr, dumb.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, static_cast<off_t>(map.offset));
     if (ptr == MAP_FAILED) {
         fprintf(stderr, "drm: mmap failed: %s\n", strerror(errno));

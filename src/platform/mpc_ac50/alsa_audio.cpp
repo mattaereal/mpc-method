@@ -28,6 +28,7 @@ struct AlsaApi {
     int (*close)(snd_pcm_t*);
     int (*prepare)(snd_pcm_t*);
     int (*resume)(snd_pcm_t*);
+    int (*drain)(snd_pcm_t*);
     int (*drop)(snd_pcm_t*);
     int (*hw_free)(snd_pcm_t*);
     snd_pcm_sframes_t (*writei)(snd_pcm_t*, const void*, snd_pcm_uframes_t);
@@ -51,6 +52,7 @@ bool load_alsa_symbols(void* h) {
     g_alsa.close = reinterpret_cast<decltype(g_alsa.close)>(sym("snd_pcm_close"));
     g_alsa.prepare = reinterpret_cast<decltype(g_alsa.prepare)>(sym("snd_pcm_prepare"));
     g_alsa.resume = reinterpret_cast<decltype(g_alsa.resume)>(sym("snd_pcm_resume"));
+    g_alsa.drain = reinterpret_cast<decltype(g_alsa.drain)>(sym("snd_pcm_drain"));
     g_alsa.drop = reinterpret_cast<decltype(g_alsa.drop)>(sym("snd_pcm_drop"));
     g_alsa.hw_free = reinterpret_cast<decltype(g_alsa.hw_free)>(sym("snd_pcm_hw_free"));
     g_alsa.writei = reinterpret_cast<decltype(g_alsa.writei)>(sym("snd_pcm_writei"));
@@ -94,48 +96,49 @@ bool AlsaAudio::start(DspEngine* dsp) {
         "default",
     };
 
-    for (const char* dev : candidates) {
-        if (g_alsa.open(&pcm_, dev, kSndPcmStreamPlayback, 0) == 0) {
-            fprintf(stderr, "alsa: opened %s\n", dev);
-            break;
+    snd_pcm_uframes_t period_frames = 256;
+    for (int ci = 0; ci < 3; ++ci) {
+        const char* dev = candidates[ci];
+        if (g_alsa.open(&pcm_, dev, kSndPcmStreamPlayback, 0) != 0) {
+            pcm_ = nullptr;
+            continue;
         }
-        pcm_ = nullptr;
+        snd_pcm_hw_params_t* hw = nullptr;
+        if (g_alsa.hw_params_malloc(&hw) < 0) {
+            g_alsa.close(pcm_);
+            pcm_ = nullptr;
+            continue;
+        }
+        unsigned int rate = kSampleRate;
+        period_frames = 256;
+        unsigned int periods = 4;
+        int dir = 0;
+
+        bool ok = true;
+        ok = ok && (g_alsa.hw_params_any(pcm_, hw) >= 0);
+        ok = ok && (g_alsa.hw_params_set_access(pcm_, hw, kSndPcmAccessRwInterleaved) >= 0);
+        ok = ok && (g_alsa.hw_params_set_format(pcm_, hw, kSndPcmFormatS32Le) >= 0);
+        ok = ok && (g_alsa.hw_params_set_channels(pcm_, hw, 2) >= 0);
+        ok = ok && (g_alsa.hw_params_set_rate_near(pcm_, hw, &rate, &dir) >= 0);
+        ok = ok && (g_alsa.hw_params_set_period_size_near(pcm_, hw, &period_frames, &dir) >= 0);
+        ok = ok && (g_alsa.hw_params_set_periods_near(pcm_, hw, &periods, &dir) >= 0);
+        ok = ok && (g_alsa.hw_params(pcm_, hw) >= 0);
+        g_alsa.hw_params_free(hw);
+
+        // If raw hw: refuses 44.1 kHz, fall through to plughw: instead of playing off-pitch!
+        if (!ok || (ci == 0 && rate != static_cast<unsigned int>(kSampleRate)) || g_alsa.prepare(pcm_) < 0) {
+            if (g_alsa.hw_free) g_alsa.hw_free(pcm_);
+            g_alsa.close(pcm_);
+            pcm_ = nullptr;
+            continue;
+        }
+        fprintf(stderr, "alsa: opened %s at %u Hz\n", dev, rate);
+        break;
     }
     if (!pcm_) {
-        fprintf(stderr, "alsa: could not open any playback PCM device\n");
+        fprintf(stderr, "alsa: could not open any 44.1 kHz stereo S32_LE playback PCM device\n");
         stop();
         return false;
-    }
-
-    snd_pcm_hw_params_t* hw = nullptr;
-    if (g_alsa.hw_params_malloc(&hw) < 0) {
-        stop();
-        return false;
-    }
-
-    unsigned int rate = kSampleRate;
-    snd_pcm_uframes_t period_frames = 256;
-    unsigned int periods = 4;
-    int dir = 0;
-
-    bool ok = true;
-    ok = ok && (g_alsa.hw_params_any(pcm_, hw) >= 0);
-    ok = ok && (g_alsa.hw_params_set_access(pcm_, hw, kSndPcmAccessRwInterleaved) >= 0);
-    ok = ok && (g_alsa.hw_params_set_format(pcm_, hw, kSndPcmFormatS32Le) >= 0);
-    ok = ok && (g_alsa.hw_params_set_channels(pcm_, hw, 2) >= 0);
-    ok = ok && (g_alsa.hw_params_set_rate_near(pcm_, hw, &rate, &dir) >= 0);
-    ok = ok && (g_alsa.hw_params_set_period_size_near(pcm_, hw, &period_frames, &dir) >= 0);
-    ok = ok && (g_alsa.hw_params_set_periods_near(pcm_, hw, &periods, &dir) >= 0);
-    ok = ok && (g_alsa.hw_params(pcm_, hw) >= 0);
-    g_alsa.hw_params_free(hw);
-
-    if (!ok || g_alsa.prepare(pcm_) < 0) {
-        fprintf(stderr, "alsa: failed to configure 44.1 kHz stereo S32_LE\n");
-        stop();
-        return false;
-    }
-    if (rate != static_cast<unsigned int>(kSampleRate)) {
-        fprintf(stderr, "alsa: warning: negotiated rate %u Hz != %d Hz\n", rate, kSampleRate);
     }
 
     int neg_p = static_cast<int>(period_frames);
@@ -165,7 +168,14 @@ bool AlsaAudio::start(DspEngine* dsp) {
 void AlsaAudio::stop() {
     if (dsp_ && thread_started_) {
         dsp_->request_fade_out();
-        usleep(40000); // Smooth 40ms fade to digital zero before closing I2S codec!
+        // Wait deterministically for DSP fade-out + 2 silent hardware periods (bounded at 140ms)
+        for (int ms = 0; ms < 140; ms += 5) {
+            if (dsp_->is_faded_out()) {
+                usleep(14000);
+                break;
+            }
+            usleep(5000);
+        }
     }
     running_.store(false, std::memory_order_release);
     if (thread_started_) {
@@ -173,9 +183,8 @@ void AlsaAudio::stop() {
         thread_started_ = false;
     }
     if (pcm_) {
-        int32_t zeros[512 * 2] = {};
-        (void)g_alsa.writei(pcm_, zeros, static_cast<snd_pcm_uframes_t>(period_frames_));
-        if (g_alsa.drop) g_alsa.drop(pcm_);
+        if (g_alsa.drain) g_alsa.drain(pcm_);
+        else if (g_alsa.drop) g_alsa.drop(pcm_);
         if (g_alsa.hw_free) g_alsa.hw_free(pcm_);
         g_alsa.close(pcm_);
         pcm_ = nullptr;
@@ -184,6 +193,7 @@ void AlsaAudio::stop() {
         dlclose(dl_handle_);
         dl_handle_ = nullptr;
     }
+    g_alsa = {};
 }
 
 void* AlsaAudio::thread_entry(void* arg) {
@@ -198,9 +208,21 @@ void AlsaAudio::run_loop() {
     // Hold pure digital silence for ~90ms while AC50 I2S codec & speaker amp bias cleanly
     for (int warm = 0; warm < 16 && running_.load(std::memory_order_acquire); ++warm) {
         snd_pcm_sframes_t r = g_alsa.writei(pcm_, buf, static_cast<snd_pcm_uframes_t>(block));
-        if (r == -EPIPE) g_alsa.prepare(pcm_);
+        if (r == -EPIPE) {
+            g_alsa.prepare(pcm_);
+        } else if (r == -ESTRPIPE) {
+            if (g_alsa.resume) {
+                while (g_alsa.resume(pcm_) == -EAGAIN && running_.load(std::memory_order_acquire)) usleep(10000);
+            }
+            g_alsa.prepare(pcm_);
+        } else if (r == -EINTR) {
+            --warm;
+        } else if (r == -ENODEV || r == -EBADFD || r == -EIO) {
+            return;
+        }
     }
 
+    int fatal_err = 0;
     while (running_.load(std::memory_order_acquire)) {
         dsp_->render_s32_interleaved(buf, block);
         int written = 0;
@@ -209,6 +231,7 @@ void AlsaAudio::run_loop() {
                                                 static_cast<snd_pcm_uframes_t>(block - written));
             if (r > 0) {
                 written += static_cast<int>(r);
+                fatal_err = 0;
             } else if (r == -EPIPE) {
                 g_alsa.prepare(pcm_);
             } else if (r == -ESTRPIPE) {
@@ -220,6 +243,8 @@ void AlsaAudio::run_loop() {
                 g_alsa.prepare(pcm_);
             } else if (r == -EINTR) {
                 continue;
+            } else if (r == -ENODEV || r == -EBADFD || r == -EIO || ++fatal_err > 20) {
+                return;
             } else {
                 usleep(5000);
                 break;

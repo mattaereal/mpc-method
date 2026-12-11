@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
-// Akai MPC Sample 1.4.0.8 standalone entrypoint for MPC Method OS.
+// Akai MPC Sample 1.4.0.8 standalone entrypoint for MPC Method OS (v0.3.0).
+// Supports multi-course scanning, atomic persistence, WAV export, and safe in-OS USB SD Access.
 
 #include "../../core/studio.h"
 #include "../../core/ui_paper.h"
 #include "alsa_audio.h"
 #include "drm_display.h"
 #include "midi_surface.h"
+#include "usb_sd_access.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -41,6 +43,20 @@ bool write_atomic(const char* path, const char* data, size_t len) {
     if (!ok || !cl) { unlink(tmp); return false; }
     if (rename(tmp, path) != 0) { unlink(tmp); return false; }
     return true;
+}
+
+void ensure_dir(const char* path) {
+    if (!path || !path[0]) return;
+    char tmp[512];
+    mm::str_copy(tmp, sizeof(tmp), path);
+    for (char* p = tmp + 1; *p; ++p) {
+        if (*p == '/') {
+            *p = '\0';
+            mkdir(tmp, 0755);
+            *p = '/';
+        }
+    }
+    mkdir(tmp, 0755);
 }
 
 struct PowerKeyMonitor {
@@ -91,12 +107,16 @@ struct PowerKeyMonitor {
 } // namespace
 
 int main(int argc, char** argv) {
+    const char* sd_root = nullptr;
+    const char* courses_dir = nullptr;
     const char* course_dir = nullptr;
     const char* profile_path = nullptr;
     const char* project_path = nullptr;
 
     for (int i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "--course") == 0 && i + 1 < argc) course_dir = argv[++i];
+        if (strcmp(argv[i], "--sd-root") == 0 && i + 1 < argc) sd_root = argv[++i];
+        else if (strcmp(argv[i], "--courses-dir") == 0 && i + 1 < argc) courses_dir = argv[++i];
+        else if (strcmp(argv[i], "--course") == 0 && i + 1 < argc) course_dir = argv[++i];
         else if (strcmp(argv[i], "--profile") == 0 && i + 1 < argc) profile_path = argv[++i];
         else if (strcmp(argv[i], "--project") == 0 && i + 1 < argc) project_path = argv[++i];
     }
@@ -111,6 +131,7 @@ int main(int argc, char** argv) {
     mm::DrmDisplay display;
     mm::MidiSurface surface;
     mm::AlsaAudio audio;
+    mm::UsbSdAccess usb_sd;
     PowerKeyMonitor pwr;
     pwr.open_all();
 
@@ -121,10 +142,13 @@ int main(int argc, char** argv) {
     }
     surface.open();
 
-    // Render initial Lotus Boot Splash immediately so SD card WAV loading feels instant!
+    // Render initial Lotus Boot Splash immediately so SD WAV loading feels instant!
     mm::render_studio_frame(studio, fb);
     display.present_xrgb8888(fb);
 
+    if (courses_dir && courses_dir[0]) {
+        studio.scan_courses_dir(courses_dir);
+    }
     if (course_dir && course_dir[0]) {
         studio.load_course_from_dir(course_dir);
     }
@@ -136,22 +160,37 @@ int main(int argc, char** argv) {
             fclose(f);
             if (rd > 0) studio.load_profile_json(buf, rd);
         }
+        // If profile points to a different installed course pack, switch to it cleanly
+        if (studio.course_pack_count() > 1 && studio.profile().active_course[0]) {
+            for (int i = 0; i < studio.course_pack_count(); ++i) {
+                if (strcmp(studio.course_pack(i).id, studio.profile().active_course) == 0 &&
+                    strcmp(studio.course_pack(i).id, studio.course().id) != 0) {
+                    bool was_boot = (studio.view() == mm::ViewMode::BootSplash);
+                    studio.load_course_from_dir(studio.course_pack(i).dir);
+                    studio.select_lesson(studio.profile().last_lesson);
+                    if (was_boot) studio.open_view(mm::ViewMode::BootSplash);
+                    break;
+                }
+            }
+        }
     }
     if (project_path && project_path[0]) {
         studio.load_active_project(project_path);
     }
 
-    // Drain initial AC50 hardware SysEx 0x42 pot report (MainVolume CC 19 & K1..K3) BEFORE opening ALSA!
+    // Drain initial AC50 hardware SysEx 0x42 pot report BEFORE opening ALSA!
     for (int i = 0; i < 4; ++i) {
         surface.poll(studio);
         usleep(8000);
     }
+    studio.sync_knob_targets();
 
     audio.start(&studio.dsp());
 
     double last_tick = now_sec();
     double last_frame = 0.0;
     constexpr double kFrameInterval = 1.0 / 30.0;
+    bool profile_save_pending = false;
 
     while (!g_stop && studio.exit_action() == mm::ExitAction::None) {
         surface.poll(studio);
@@ -163,6 +202,73 @@ int main(int argc, char** argv) {
         float dt = static_cast<float>(now - last_tick);
         last_tick = now;
         studio.tick(dt);
+
+        // Handle safe In-OS USB SD Card Access transitions
+        if (studio.consume_usb_sd_enter()) {
+            mm::render_studio_frame(studio, fb);
+            display.present_xrgb8888(fb);
+
+            if (profile_path) {
+                char jbuf[1024];
+                size_t n = studio.export_profile_json(jbuf, sizeof(jbuf));
+                if (n > 0) write_atomic(profile_path, jbuf, n);
+                profile_save_pending = false;
+            }
+            if (project_path) studio.save_active_project(project_path);
+            sync();
+            audio.stop();
+
+            char err[64] = {};
+            const char* hint = (sd_root && sd_root[0]) ? sd_root : course_dir;
+            if (usb_sd.enable(hint, err, sizeof(err))) {
+                studio.set_usb_sd_state(mm::UsbSdStatus::Active,
+                                        "Ready! Copy files, eject on PC, press B3");
+            } else {
+                studio.set_usb_sd_state(mm::UsbSdStatus::Error,
+                                        err[0] ? err : "Could not share SD over USB");
+                studio.dsp().clear_fx_buffers();
+                studio.dsp().reset_fade_in();
+                audio.start(&studio.dsp());
+            }
+            last_tick = now_sec();
+        }
+
+        if (studio.consume_usb_sd_exit()) {
+            mm::render_studio_frame(studio, fb);
+            display.present_xrgb8888(fb);
+
+            char err[64] = {};
+            bool ok = usb_sd.disable(err, sizeof(err));
+            if (ok) {
+                if (courses_dir && courses_dir[0]) studio.scan_courses_dir(courses_dir);
+                const char* reload_dir = studio.active_course_dir()[0] ? studio.active_course_dir() : course_dir;
+                if (reload_dir && reload_dir[0]) studio.load_course_from_dir(reload_dir);
+            }
+            studio.dsp().clear_fx_buffers();
+            studio.dsp().reset_fade_in();
+            audio.start(&studio.dsp());
+            studio.finish_usb_sd_exit(ok, ok ? "SD Card Reconnected & Reloaded!" : err);
+            last_tick = now_sec();
+        }
+
+        // Handle Export Mix WAV request from Settings (writes universal 44.1kHz stereo WAV to SD!)
+        if (studio.consume_export_wav_request() && !usb_sd.is_active()) {
+            char wav_dir[384] = {};
+            char wav_path[448] = {};
+            if (sd_root && sd_root[0]) {
+                snprintf(wav_dir, sizeof(wav_dir), "%s/MPC-Sample/Samples/MPC-Method", sd_root);
+                ensure_dir(wav_dir);
+                snprintf(wav_path, sizeof(wav_path), "%s/mpc_method_mix.wav", wav_dir);
+            } else if (project_path && project_path[0]) {
+                snprintf(wav_path, sizeof(wav_path), "%s.wav", project_path);
+            }
+            if (wav_path[0] && studio.export_mix_wav(wav_path)) {
+                studio.show_toast("Saved: /MPC-Sample/Samples/MPC-Method/", 2.2f);
+            } else {
+                studio.show_toast("WAV export failed (check SD card)", 1.8f);
+            }
+            last_tick = now_sec();
+        }
 
         if (now - last_frame >= kFrameInterval) {
             last_frame = now;
@@ -178,13 +284,21 @@ int main(int argc, char** argv) {
             display.present_xrgb8888(fb);
         }
 
-        if (profile_path && studio.consume_profile_dirty()) {
+        if (studio.consume_profile_dirty()) profile_save_pending = true;
+        // Defer SD fsync while playback is active to avoid sequencer jitter (fixes P1 #15!)
+        if (profile_save_pending && profile_path && !usb_sd.is_active() &&
+            (!studio.is_playing() || studio.view() != mm::ViewMode::Lesson)) {
             char jbuf[1024];
             size_t n = studio.export_profile_json(jbuf, sizeof(jbuf));
             if (n > 0) write_atomic(profile_path, jbuf, n);
+            profile_save_pending = false;
         }
 
         usleep(4000);
+    }
+
+    if (usb_sd.is_active()) {
+        usb_sd.disable(nullptr, 0);
     }
 
     mm::ExitAction act = studio.exit_action();
@@ -205,6 +319,6 @@ int main(int argc, char** argv) {
 
     if (act == mm::ExitAction::LaunchMpcApp) return 42;
     if (act == mm::ExitAction::Reboot) { int rc = system("systemctl reboot"); (void)rc; return 43; }
-    if (act == mm::ExitAction::PowerOff) { int rc = system("systemctl poweroff"); (void)rc; return 43; }
+    if (act == mm::ExitAction::PowerOff) { int rc = system("systemctl poweroff"); (void)rc; return 44; }
     return 0;
 }

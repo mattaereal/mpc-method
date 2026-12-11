@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Build system for MPC Method OS (native tests + course lint + ARM64 AC50 binary + SD zip)."""
 
-import shutil
 import struct
 import subprocess
 import sys
@@ -17,6 +16,7 @@ ZIG_PY = Path("/home/irk/music/mpc-plugin-builder-sdk/.sdk-tools/zigenv/bin/pyth
 ZIG_CXX = [str(ZIG_PY), "-m", "ziglang", "c++"] if ZIG_PY.exists() else ["zig", "c++"]
 
 CORE_SRCS = [
+    ROOT / "src/core/json_mini.cpp",
     ROOT / "src/core/sample_store.cpp",
     ROOT / "src/core/dsp.cpp",
     ROOT / "src/core/curriculum.cpp",
@@ -24,6 +24,8 @@ CORE_SRCS = [
     ROOT / "src/core/widget_pad_lab.cpp",
     ROOT / "src/core/widget_step_grid.cpp",
     ROOT / "src/core/widget_sound_shaper.cpp",
+    ROOT / "src/core/widget_compare_quiz.cpp",
+    ROOT / "src/core/widget_arrange_slots.cpp",
     ROOT / "src/core/widget_playground.cpp",
     ROOT / "src/core/studio.cpp",
     ROOT / "src/core/ui_paper.cpp",
@@ -33,6 +35,7 @@ AC50_SRCS = [
     ROOT / "src/platform/mpc_ac50/drm_display.cpp",
     ROOT / "src/platform/mpc_ac50/alsa_audio.cpp",
     ROOT / "src/platform/mpc_ac50/midi_surface.cpp",
+    ROOT / "src/platform/mpc_ac50/usb_sd_access.cpp",
     ROOT / "src/platform/mpc_ac50/main.cpp",
 ]
 
@@ -45,7 +48,7 @@ def run(cmd, cwd=ROOT):
 def generate_cover_rgb565():
     """Generate clean 96x96 Warm Paper editorial MP Selector cover art (RGB565)."""
     w, h = 96, 96
-    # Minimal Warm Paper canvas + terracotta MPC pad grid + crisp spine stripe
+
     def rgb565(r, g, b):
         return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
 
@@ -65,13 +68,11 @@ def generate_cover_rgb565():
             for xx in range(max(0, x0), min(w, x0 + rw)):
                 buf[row + xx] = col
 
-    # Book spine on left + header rule
     fill(0, 0, 10, h, spine)
     fill(10, 0, 2, h, ink)
     fill(18, 12, 68, 3, ink)
     fill(18, 18, 46, 2, spine)
 
-    # 2x2 minimalist illuminated pad grid (the 4 Chapter-0 core pads!)
     pad_cols = [spine, amber, green, sky]
     for r in range(2):
         for c in range(2):
@@ -80,7 +81,6 @@ def generate_cover_rgb565():
             fill(px, py, 26, 22, ink)
             fill(px + 2, py + 2, 22, 18, pad_cols[r * 2 + c])
 
-    # Subtle bottom rule
     fill(18, 86, 68, 2, card)
 
     DEPLOY_DIR.mkdir(parents=True, exist_ok=True)
@@ -122,11 +122,13 @@ def build_arm64():
 
 def package_release():
     generate_cover_rgb565()
-    zip_path = DIST_DIR / "MPC-Method-v0.2.1-mpc14.zip"
+    zip_path = DIST_DIR / "MPC-Method-v0.3.0-mpc14.zip"
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.write(DIST_DIR / "mpc-method", "firmware/mpc-method/autorun/mpc-method")
         zf.write(DEPLOY_DIR / "start.sh", "firmware/mpc-method/autorun/start.sh")
         zf.write(DEPLOY_DIR / "mpselector.txt", "firmware/mpc-method/autorun/mpselector.txt")
+        zf.write(DEPLOY_DIR / "run.sh", "firmware/mpc-method/run.sh")
+        zf.write(DEPLOY_DIR / "akai", "firmware/mpc-method/akai")
         zf.write(DEPLOY_DIR / "cover.rgb565", "firmware/mpc-method/cover.rgb565")
         zf.write(DEPLOY_DIR / "name", "firmware/mpc-method/name")
         zf.write(DEPLOY_DIR / "caption", "firmware/mpc-method/caption")

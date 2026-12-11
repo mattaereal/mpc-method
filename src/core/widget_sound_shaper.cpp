@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Visual Learning-Synths & Tempo Sound Shaper widget:
-//   - TempoGauge   (1.5): 4 live beat circles + giant BPM genre gauge
-//   - FilterCurve  (2.1): Real-time 20Hz-20kHz Cytomic SVF Cutoff + Resonance curve over PolyBLEP synth
-//   - EnvelopeGraph(2.2): Real-time Attack + Decay envelope polygon + live amplitude dot
-//   - SpaceTail    (2.3): Dotted-8th ping-pong Echo bars + Plate Reverb room halo
+// Visual Learning-Synths, Tempo, Sample Trim & Pitch-Sync Sound Shaper widget:
+//   - TempoGauge    (1.5): 4 live beat circles + giant BPM genre gauge
+//   - FilterCurve   (2.1): Real-time 20Hz-20kHz Cytomic SVF Cutoff + Resonance curve over PolyBLEP synth
+//   - EnvelopeGraph (2.2): Real-time Attack + Decay envelope polygon + live amplitude dot
+//   - SpaceTail     (2.3): Dotted-8th ping-pong Echo bars + Plate Reverb room halo
+//   - WaveformTrim  (4.1): Zoomed sample trim + Auto-Zero zero-crossing click audit
+//   - PitchSync     (4.3): Vinyl-style pitch-to-BPM bar length sync lock (90 -> 102 BPM)
 #include "widgets.h"
 #include "studio.h"
 
@@ -29,7 +31,8 @@ const char* filter_tone_tag(float lpf_norm) {
     return "Bright & Open";
 }
 
-void track_shaper_goal(WidgetContext& ctx, float norm) {
+// Independent per-knob goal tracking (fixes P1 #10 cross-knob false completion!)
+void track_shaper_goal_k1(WidgetContext& ctx, float norm) {
     if (norm < ctx.state.param_min_seen) ctx.state.param_min_seen = norm;
     if (norm > ctx.state.param_max_seen) ctx.state.param_max_seen = norm;
     if (!ctx.state.goal_met && (ctx.state.param_max_seen - ctx.state.param_min_seen) >= ctx.lesson.goal.min_delta) {
@@ -37,6 +40,21 @@ void track_shaper_goal(WidgetContext& ctx, float norm) {
         ctx.studio.mark_current_lesson_completed();
         ctx.studio.show_toast("Nice ear! Press B3 to continue", 1.8f);
     }
+}
+
+void track_shaper_goal_k2(WidgetContext& ctx, float norm) {
+    if (norm < ctx.state.p2_min_seen) ctx.state.p2_min_seen = norm;
+    if (norm > ctx.state.p2_max_seen) ctx.state.p2_max_seen = norm;
+    if (!ctx.state.goal_met && (ctx.state.p2_max_seen - ctx.state.p2_min_seen) >= ctx.lesson.goal.min_delta) {
+        ctx.state.goal_met = true;
+        ctx.studio.mark_current_lesson_completed();
+        ctx.studio.show_toast("Nice ear! Press B3 to continue", 1.8f);
+    }
+}
+
+int trim_slot_for(int idx) {
+    static const int kTrimSlots[3] = {12, 16, 17}; // Rhodes Dm9, Soul Loop, Finger Bass
+    return kTrimSlots[idx % 3];
 }
 
 } // namespace
@@ -48,6 +66,8 @@ void SoundShaperWidget::on_enter(WidgetContext& ctx) {
     ctx.studio.reset_master_fx_neutral();
 
     const LessonSpec& l = ctx.lesson;
+    ctx.state.p2_start_val = l.shaper_init_p2;
+
     if (l.shaper_viz == ShaperViz::TempoGauge) {
         if (!ctx.studio.has_recorded_notes()) {
             ctx.studio.apply_ascii_lane(0, "x.......x.x.....");
@@ -60,12 +80,14 @@ void SoundShaperWidget::on_enter(WidgetContext& ctx) {
         ctx.studio.set_synth_env(18.0f, 1100.0f);
         ctx.studio.set_master_fx_state(l.shaper_init_p1, l.shaper_init_p2, 0.0f, 0.14f, 0.0f);
         ctx.state.param_start_val = l.shaper_init_p1;
+        ctx.state.p2_start_val = ctx.studio.get_param_norm(KnobParam::MasterReso);
     } else if (l.shaper_viz == ShaperViz::EnvelopeGraph) {
         ctx.studio.set_playing(false);
         ctx.studio.apply_param_norm(KnobParam::SynthAttack, l.shaper_init_p1);
         ctx.studio.apply_param_norm(KnobParam::SynthDecay, l.shaper_init_p2);
         ctx.studio.set_master_fx_state(0.76f, 0.18f, 0.0f, 0.16f, 0.0f);
         ctx.state.param_start_val = l.shaper_init_p1;
+        ctx.state.p2_start_val = l.shaper_init_p2;
     } else if (l.shaper_viz == ShaperViz::SpaceTail) {
         ctx.studio.set_playing(false);
         ctx.studio.set_synth_env(6.0f, 240.0f);
@@ -73,10 +95,33 @@ void SoundShaperWidget::on_enter(WidgetContext& ctx) {
         ctx.studio.apply_param_norm(KnobParam::MasterDelay, l.shaper_init_p1);
         ctx.studio.apply_param_norm(KnobParam::MasterReverb, l.shaper_init_p2);
         ctx.state.param_start_val = l.shaper_init_p1;
+        ctx.state.p2_start_val = l.shaper_init_p2;
+    } else if (l.shaper_viz == ShaperViz::WaveformTrim) {
+        ctx.studio.set_playing(false);
+        ctx.state.sound_source_idx = 0;
+        int sl = trim_slot_for(0);
+        ctx.studio.set_selected_pad(sl);
+        PadParams& pm = ctx.studio.pad_param_mut(sl);
+        pm.start_frame = 0;
+        pm.end_frame = 0;
+        ctx.state.param_start_val = 0.0f;
+        ctx.state.p2_start_val = 1.0f;
+    } else if (l.shaper_viz == ShaperViz::PitchSync) {
+        ctx.studio.clear_active_sequence();
+        ctx.studio.apply_ascii_lane(0, "x.......x.x.....");
+        ctx.studio.apply_ascii_lane(1, "....x.......x...");
+        ctx.studio.apply_ascii_lane(2, "x.o.x.o.x.o.x.o.");
+        ctx.studio.set_bpm(102.0f);
+        ctx.studio.set_selected_pad(16); // Soul Bed 90 BPM loop
+        ctx.studio.pad_param_mut(16).tune_semi = 0.0f;
+        ctx.state.param_start_val = 0.50f;
+        ctx.studio.set_playing(false);
     }
 
     ctx.state.param_min_seen = ctx.state.param_start_val;
     ctx.state.param_max_seen = ctx.state.param_start_val;
+    ctx.state.p2_min_seen = ctx.state.p2_start_val;
+    ctx.state.p2_max_seen = ctx.state.p2_start_val;
     ctx.state.synth_loop_beat = 0.0f;
     ctx.state.last_synth_trig = -1;
 }
@@ -91,6 +136,19 @@ void SoundShaperWidget::on_pad(WidgetContext& ctx, int pad, uint8_t velocity, bo
     if (viz == ShaperViz::TempoGauge) {
         if (!pressed) return;
         ctx.studio.trigger_slot_direct(pad, velocity, pad);
+        return;
+    }
+
+    if (viz == ShaperViz::WaveformTrim) {
+        if (!pressed) return;
+        int sl = trim_slot_for(ctx.state.sound_source_idx);
+        ctx.studio.trigger_slot_direct(sl, velocity, pad);
+        return;
+    }
+
+    if (viz == ShaperViz::PitchSync) {
+        if (!pressed) return;
+        ctx.studio.trigger_slot_direct(16, velocity, pad);
         return;
     }
 
@@ -121,7 +179,7 @@ void SoundShaperWidget::on_pad(WidgetContext& ctx, int pad, uint8_t velocity, bo
 
     if (viz == ShaperViz::SpaceTail) {
         if (!pressed) return;
-        static const int kSpaceSlots[4] = {0, 1, 7, 12}; // Kick, Snare, Rimshot, Rhodes Dm9
+        static const int kSpaceSlots[4] = {0, 1, 7, 12};
         ctx.studio.trigger_slot_direct(kSpaceSlots[pad], velocity, pad);
     }
 }
@@ -136,21 +194,55 @@ void SoundShaperWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) 
         ctx.state.synth_loop_beat = 0.0f;
         ctx.state.last_synth_trig = -1;
         if (!next_p) ctx.studio.dsp().stop_all_voices();
+        else if (l.shaper_viz == ShaperViz::WaveformTrim) {
+            ctx.studio.trigger_slot_direct(trim_slot_for(ctx.state.sound_source_idx), 112, 0);
+            ctx.studio.set_playing(false);
+        }
     } else if (btn == Button::Stop) {
         ctx.studio.set_playing(false);
         ctx.studio.dsp().stop_all_voices();
     } else if (btn == Button::TapTempo && l.shaper_viz == ShaperViz::TempoGauge) {
         ctx.studio.handle_tap_tempo();
         ctx.studio.sync_knob_targets();
-        track_shaper_goal(ctx, ctx.studio.get_param_norm(KnobParam::Bpm));
-    } else if (btn == Button::B2 && l.shaper_preset_count > 0) {
+        track_shaper_goal_k1(ctx, ctx.studio.get_param_norm(KnobParam::Bpm));
+    } else if (btn == Button::B2) {
+        if (l.shaper_viz == ShaperViz::WaveformTrim) {
+            int sl = trim_slot_for(ctx.state.sound_source_idx);
+            PadParams& pm = ctx.studio.pad_param_mut(sl);
+            if (ctx.studio.samples().is_loaded(sl)) {
+                pm.start_frame = ctx.studio.samples().find_zero_crossing(sl, pm.start_frame, 128);
+                ctx.studio.sync_knob_targets();
+                ctx.studio.trigger_slot_direct(sl, 112, 0);
+                ctx.studio.show_toast("Auto-Zero snapped! Click-free attack", 1.5f);
+                if (!ctx.state.goal_met) {
+                    ctx.state.goal_met = true;
+                    ctx.studio.mark_current_lesson_completed();
+                }
+            }
+            return;
+        }
+        if (l.shaper_viz == ShaperViz::PitchSync) {
+            // Exact vinyl tempo-lock from 90 BPM -> 102 BPM: 12 * log2(102/90) = +2.17 st!
+            ctx.studio.pad_param_mut(16).tune_semi = 2.0f;
+            ctx.studio.sync_knob_targets();
+            if (!ctx.studio.is_playing()) {
+                ctx.studio.set_playing(true, false);
+                ctx.state.synth_loop_beat = 0.0f;
+                ctx.state.last_synth_trig = -1;
+            }
+            track_shaper_goal_k1(ctx, ctx.studio.get_param_norm(KnobParam::PadTune));
+            ctx.studio.show_toast("Snapped +2.0 st -> Locked to 102 BPM!", 1.5f);
+            return;
+        }
+        if (l.shaper_preset_count == 0) return;
+
         ctx.state.preset_idx = (ctx.state.preset_idx + 1) % l.shaper_preset_count;
         int pi = ctx.state.preset_idx;
 
         if (l.shaper_viz == ShaperViz::TempoGauge) {
             ctx.studio.apply_param_norm(KnobParam::Bpm, l.shaper_preset_p1[pi]);
             if (!ctx.studio.is_playing()) ctx.studio.set_playing(true, false);
-            track_shaper_goal(ctx, ctx.studio.get_param_norm(KnobParam::Bpm));
+            track_shaper_goal_k1(ctx, ctx.studio.get_param_norm(KnobParam::Bpm));
         } else if (l.shaper_viz == ShaperViz::FilterCurve) {
             ctx.state.sound_source_idx = (ctx.state.sound_source_idx + 1) % 3;
             pi = ctx.state.sound_source_idx;
@@ -164,7 +256,7 @@ void SoundShaperWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) 
             ctx.studio.apply_param_norm(KnobParam::SynthDecay, l.shaper_preset_p2[pi]);
             ctx.studio.trigger_synth_chord(0, SynthWave::Saw, 0.92f, false, -1);
             ctx.studio.set_pad_flash(0, 1.0f);
-            track_shaper_goal(ctx, l.shaper_preset_p1[pi]);
+            track_shaper_goal_k1(ctx, l.shaper_preset_p1[pi]);
         } else if (l.shaper_viz == ShaperViz::SpaceTail) {
             ctx.studio.apply_param_norm(KnobParam::MasterDelay, l.shaper_preset_p1[pi]);
             ctx.studio.apply_param_norm(KnobParam::MasterReverb, l.shaper_preset_p2[pi]);
@@ -173,7 +265,7 @@ void SoundShaperWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) 
                 ctx.state.synth_loop_beat = 0.0f;
                 ctx.state.last_synth_trig = -1;
             }
-            track_shaper_goal(ctx, l.shaper_preset_p1[pi]);
+            track_shaper_goal_k1(ctx, l.shaper_preset_p1[pi]);
         }
         ctx.studio.sync_knob_targets();
         char msg[40];
@@ -183,20 +275,49 @@ void SoundShaperWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) 
 }
 
 void SoundShaperWidget::on_param_changed(WidgetContext& ctx, KnobParam param, float norm) {
-    (void)param;
-    if (!ctx.studio.is_playing() && ctx.lesson.enable_synth_loop) {
+    const LessonSpec& l = ctx.lesson;
+    if (!ctx.studio.is_playing() && (l.enable_synth_loop || l.shaper_viz == ShaperViz::PitchSync)) {
         ctx.studio.set_playing(true, false);
         ctx.state.synth_loop_beat = 0.0f;
         ctx.state.last_synth_trig = -1;
     }
-    track_shaper_goal(ctx, norm);
+
+    if (l.shaper_viz == ShaperViz::PitchSync) {
+        // Complete as soon as user tunes near the +2.2 st lock (or sweeps >= min_delta)
+        float st = ctx.studio.pad_param(16).tune_semi;
+        if (!ctx.state.goal_met && fabsf_mm(st - 2.17f) <= 0.7f) {
+            ctx.state.goal_met = true;
+            ctx.studio.mark_current_lesson_completed();
+            ctx.studio.show_toast("Loop locked to 102 BPM! Press B3 >", 1.8f);
+        }
+        track_shaper_goal_k1(ctx, norm);
+        return;
+    }
+
+    if (l.chrome.knob_count >= 2 && param == l.chrome.knobs[1].param) {
+        track_shaper_goal_k2(ctx, norm);
+    } else {
+        track_shaper_goal_k1(ctx, norm);
+    }
 }
 
 void SoundShaperWidget::on_encoder(WidgetContext& ctx, int delta) {
-    // Dedicated Data Wheel job in SoundShaper: browse Presets / Sounds (NEVER duplicates Knob 1!)
     const LessonSpec& l = ctx.lesson;
-    if (l.shaper_preset_count == 0) return;
     int dir = (delta > 0) ? 1 : -1;
+
+    if (l.shaper_viz == ShaperViz::WaveformTrim) {
+        ctx.state.sound_source_idx = (ctx.state.sound_source_idx + dir + 3) % 3;
+        int sl = trim_slot_for(ctx.state.sound_source_idx);
+        ctx.studio.set_selected_pad(sl);
+        ctx.studio.trigger_slot_direct(sl, 108, 0);
+        char msg[40];
+        snprintf(msg, sizeof(msg), "Sample: %s", l.shaper_preset_names[ctx.state.sound_source_idx % 3]);
+        ctx.studio.show_toast(msg, 1.2f);
+        return;
+    }
+
+    if (l.shaper_preset_count == 0) return;
+
     if (l.shaper_viz == ShaperViz::FilterCurve) {
         ctx.state.sound_source_idx = (ctx.state.sound_source_idx + dir + 3) % 3;
         int pi = ctx.state.sound_source_idx;
@@ -220,13 +341,13 @@ void SoundShaperWidget::on_encoder(WidgetContext& ctx, int delta) {
     if (l.shaper_viz == ShaperViz::TempoGauge) {
         ctx.studio.apply_param_norm(KnobParam::Bpm, l.shaper_preset_p1[pi]);
         if (!ctx.studio.is_playing()) ctx.studio.set_playing(true, false);
-        track_shaper_goal(ctx, ctx.studio.get_param_norm(KnobParam::Bpm));
+        track_shaper_goal_k1(ctx, ctx.studio.get_param_norm(KnobParam::Bpm));
     } else if (l.shaper_viz == ShaperViz::EnvelopeGraph) {
         ctx.studio.apply_param_norm(KnobParam::SynthAttack, l.shaper_preset_p1[pi]);
         ctx.studio.apply_param_norm(KnobParam::SynthDecay, l.shaper_preset_p2[pi]);
         ctx.studio.trigger_synth_chord(0, SynthWave::Saw, 0.92f, false, -1);
         ctx.studio.set_pad_flash(0, 1.0f);
-        track_shaper_goal(ctx, l.shaper_preset_p1[pi]);
+        track_shaper_goal_k1(ctx, l.shaper_preset_p1[pi]);
     } else if (l.shaper_viz == ShaperViz::SpaceTail) {
         ctx.studio.apply_param_norm(KnobParam::MasterDelay, l.shaper_preset_p1[pi]);
         ctx.studio.apply_param_norm(KnobParam::MasterReverb, l.shaper_preset_p2[pi]);
@@ -235,7 +356,15 @@ void SoundShaperWidget::on_encoder(WidgetContext& ctx, int delta) {
             ctx.state.synth_loop_beat = 0.0f;
             ctx.state.last_synth_trig = -1;
         }
-        track_shaper_goal(ctx, l.shaper_preset_p1[pi]);
+        track_shaper_goal_k1(ctx, l.shaper_preset_p1[pi]);
+    } else if (l.shaper_viz == ShaperViz::PitchSync) {
+        ctx.studio.apply_param_norm(KnobParam::PadTune, l.shaper_preset_p1[pi]);
+        if (!ctx.studio.is_playing()) {
+            ctx.studio.set_playing(true, false);
+            ctx.state.synth_loop_beat = 0.0f;
+            ctx.state.last_synth_trig = -1;
+        }
+        track_shaper_goal_k1(ctx, l.shaper_preset_p1[pi]);
     }
     ctx.studio.sync_knob_targets();
     char msg[40];
@@ -244,7 +373,21 @@ void SoundShaperWidget::on_encoder(WidgetContext& ctx, int delta) {
 }
 
 void SoundShaperWidget::on_tick(WidgetContext& ctx, float dt) {
-    if (!ctx.lesson.enable_synth_loop || !ctx.studio.is_playing()) return;
+    if (!ctx.studio.is_playing()) return;
+
+    if (ctx.lesson.shaper_viz == ShaperViz::PitchSync) {
+        // Trigger the 2-bar pitched Soul Loop cleanly on every Beat 1 (every 8 beats) against live drums!
+        int cur_bar2 = static_cast<int>(floorf(ctx.studio.song_beat() / 8.0f));
+        if (ctx.studio.song_beat() < 0.25f && ctx.state.last_synth_trig != 0) {
+            ctx.state.last_synth_trig = 0;
+            ctx.studio.trigger_slot_direct(16, 108, 0);
+        } else if (ctx.studio.song_beat() >= 1.0f && cur_bar2 >= 0) {
+            ctx.state.last_synth_trig = -1;
+        }
+        return;
+    }
+
+    if (!ctx.lesson.enable_synth_loop) return;
 
     float bps = ctx.studio.bpm() / 60.0f;
     ctx.state.synth_loop_beat += dt * bps;
@@ -253,14 +396,13 @@ void SoundShaperWidget::on_tick(WidgetContext& ctx, float dt) {
         ctx.state.last_synth_trig = -1;
     }
 
-    int slot2 = static_cast<int>(floorf(ctx.state.synth_loop_beat / 2.0f)); // 0, 1, 2, 3 (every 2 beats!)
+    int slot2 = static_cast<int>(floorf(ctx.state.synth_loop_beat / 2.0f));
     if (slot2 != ctx.state.last_synth_trig && slot2 >= 0 && slot2 < 4) {
         ctx.state.last_synth_trig = slot2;
         ShaperViz viz = ctx.lesson.shaper_viz;
 
         if (viz == ShaperViz::FilterCurve) {
             if (ctx.state.sound_source_idx == 2) {
-                // Rhodes + Kick/Snare pulse!
                 ctx.studio.trigger_slot_direct(12 + slot2, 108, slot2);
                 ctx.studio.trigger_slot_direct((slot2 % 2 == 0) ? 0 : 1, 104, -1);
             } else {
@@ -272,13 +414,12 @@ void SoundShaperWidget::on_tick(WidgetContext& ctx, float dt) {
             ctx.studio.trigger_synth_chord(slot2, SynthWave::Saw, 0.90f, false, -1);
             ctx.studio.set_pad_flash(slot2, 0.85f);
         } else if (viz == ShaperViz::SpaceTail) {
-            // Spacious Dub stab ONLY on Beats 1 and 5 so Echo & Reverb tails bloom cleanly in the gap!
             if (slot2 == 0) {
-                ctx.studio.trigger_slot_direct(12, 108, 3); // Rhodes Dm9
-                ctx.studio.trigger_slot_direct(0, 102, 0);  // Warm Kick
+                ctx.studio.trigger_slot_direct(12, 108, 3);
+                ctx.studio.trigger_slot_direct(0, 102, 0);
             } else if (slot2 == 2) {
-                ctx.studio.trigger_slot_direct(1, 112, 1);  // Dub Snare!
-                ctx.studio.trigger_slot_direct(13, 96, 3);  // Rhodes G13
+                ctx.studio.trigger_slot_direct(1, 112, 1);
+                ctx.studio.trigger_slot_direct(13, 96, 3);
             }
         }
     }
@@ -293,8 +434,79 @@ void SoundShaperWidget::render_body(const WidgetContext& ctx, Canvas& c, const P
     c.fill(8, y0, 304, h, p.card);
     c.rect(8, y0, 304, h, p.border);
 
+    if (viz == ShaperViz::WaveformTrim) {
+        int sl = trim_slot_for(ctx.state.sound_source_idx);
+        const PadParams& pm = s.pad_param(sl);
+        float click_d = s.samples().boundary_click_delta(sl, pm.start_frame);
+        bool clean = (click_d <= 0.05f);
+
+        c.text(kFont11B, 14, y0 + 5, pm.name, p.ink);
+        c.pill(kFont10, 178, y0 + 4, 126, 15, clean ? p.green : p.amber,
+               clean ? p.green : p.amber, clean ? "CLEAN ZERO-CROSS" : "CLICK! Press B2", p.accent_ink);
+
+        int wx = 14, wy = y0 + 24, ww = 292, wh = h - 44;
+        c.fill(wx, wy, ww, wh, p.inset);
+        c.rect(wx, wy, ww, wh, p.border);
+        int mid_y = wy + wh / 2;
+        c.fill(wx + 1, mid_y, ww - 2, 1, p.border);
+
+        if (s.samples().is_loaded(sl)) {
+            const SampleBuffer& sb = s.samples().slot(sl);
+            uint32_t len = sb.frames > 0 ? sb.frames : 1u;
+            uint32_t ef = (pm.end_frame > 0 && pm.end_frame <= len) ? pm.end_frame : len;
+            int sx = wx + 2 + static_cast<int>((static_cast<float>(pm.start_frame) / len) * (ww - 4));
+            int ex = wx + 2 + static_cast<int>((static_cast<float>(ef) / len) * (ww - 4));
+
+            if (sb.peaks.valid) {
+                int amp = (wh / 2) - 4;
+                for (int px = 0; px < ww - 4; ++px) {
+                    int bin = clampi((px * kPeakBins) / (ww - 4), 0, kPeakBins - 1);
+                    int hi = (sb.peaks.max_val[bin] * amp) / 127;
+                    int lo = (sb.peaks.min_val[bin] * amp) / 127;
+                    int absx = wx + 2 + px;
+                    uint32_t wcol = (absx >= sx && absx <= ex) ? p.sky : p.border;
+                    c.fill(absx, mid_y - hi, 1, (hi - lo) + 1, wcol);
+                }
+            }
+            c.fill(sx, wy + 1, 2, wh - 2, p.green);
+            c.fill(ex, wy + 1, 2, wh - 2, p.accent);
+        }
+        c.text(kFont10, 14, y0 + h - 15, "Tap Pad 1 to audition  |  Wheel switches sample", p.ink_dim);
+        return;
+    }
+
+    if (viz == ShaperViz::PitchSync) {
+        float semi = s.pad_param(16).tune_semi;
+        float eff_bpm = 90.0f * semitones_to_rate(semi);
+        float target_bpm = s.bpm();
+        bool locked = fabsf_mm(eff_bpm - target_bpm) <= 2.5f;
+
+        char hdr[48];
+        snprintf(hdr, sizeof(hdr), "Loop: %.1f BPM (%+.1f st)", eff_bpm, semi);
+        c.text(kFont11B, 14, y0 + 6, hdr, locked ? p.green : p.amber);
+        c.pill(kFont10, 224, y0 + 5, 82, 16, locked ? p.green : p.card_hi,
+               locked ? p.green : p.border, locked ? "LOCKED!" : "DRIFTING", locked ? p.accent_ink : p.ink_dim);
+
+        // Visual comparison: Target 2-Bar Beat Grid (green) vs Your Repitched Sample Length (terracotta)
+        int bx = 18, bw = 200; // 200px = exact 2-bar length at target BPM
+        int y_grid = y0 + 34;
+        c.text(kFont10, bx, y_grid, "Target 2-Bar Drum Grid (102 BPM)", p.ink_dim);
+        c.fill(bx, y_grid + 14, bw, 16, p.inset);
+        c.rect(bx, y_grid + 14, bw, 16, p.green);
+        for (int b = 1; b < 4; ++b) c.fill(bx + (bw * b) / 4, y_grid + 15, 1, 14, p.green);
+
+        int y_smp = y0 + 74;
+        float ratio = target_bpm / (eff_bpm > 20.0f ? eff_bpm : 20.0f);
+        int sw = clampi(static_cast<int>(bw * ratio), 40, 282);
+        c.text(kFont10, bx, y_smp, "Your Repitched Soul Sample Length", p.ink_dim);
+        c.fill(bx, y_smp + 14, sw, 16, locked ? p.green : p.accent);
+        c.rect(bx, y_smp + 14, sw, 16, p.ink);
+        // Vertical target lock guide line
+        c.fill(bx + bw, y_grid + 12, 2, 62, p.green);
+        return;
+    }
+
     if (viz == ShaperViz::TempoGauge) {
-        // 4 pulsing Beat Circles (1, 2, 3, 4)
         int cur_beat = s.is_playing() ? (static_cast<int>(floorf(s.song_beat())) & 3) : -1;
         for (int b = 0; b < 4; ++b) {
             int cx = 56 + b * 69;
@@ -308,13 +520,11 @@ void SoundShaperWidget::render_body(const WidgetContext& ctx, Canvas& c, const P
             c.text_center(kFont13, cx, cy - 8, bn, on ? p.accent_ink : p.ink);
         }
 
-        // Giant BPM readout + Genre tag
         char bpm_str[20];
         snprintf(bpm_str, sizeof(bpm_str), "%d BPM", static_cast<int>(s.bpm() + 0.5f));
         c.text(kFont16, 18, y0 + 58, bpm_str, p.ink);
         c.text_right(kFont11B, 302, y0 + 64, tempo_genre_tag(s.bpm()), p.accent);
 
-        // Genre BPM Ruler (60..175 BPM)
         int rx = 18, ry = y0 + 92, rw = 284;
         c.fill(rx, ry, rw, 8, p.inset);
         c.rect(rx, ry, rw, 8, p.border);
@@ -337,7 +547,6 @@ void SoundShaperWidget::render_body(const WidgetContext& ctx, Canvas& c, const P
     }
 
     if (viz == ShaperViz::FilterCurve) {
-        // Real-time 20 Hz .. 20 kHz Low-Pass SVF Magnitude Curve!
         float lpf = s.dsp().master_lpf_norm();
         float reso = s.dsp().master_reso_norm();
         float fc_hz = 80.0f * powf(245.0f, clampf(lpf, 0.0f, 1.0f));
@@ -351,18 +560,18 @@ void SoundShaperWidget::render_body(const WidgetContext& ctx, Canvas& c, const P
         static const char* kSrcNames[3] = {"Saw", "Square", "Rhodes"};
         c.pill(kFont10, 248, y0 + 4, 58, 15, p.card_hi, p.sky, kSrcNames[ctx.state.sound_source_idx % 3], p.sky);
 
-        // Plot inset area (x=16..304, y=y0+24..y0+h-18)
         int px = 16, py = y0 + 24, pw = 288, ph = h - 42;
         c.fill(px, py, pw, ph, p.inset);
         c.rect(px, py, pw, ph, p.border);
 
-        // Subtle horizontal 0dB reference line
         int base_y = py + ph - 6;
         int unity_y = py + (ph * 42) / 100;
         c.fill(px + 1, unity_y, pw - 2, 1, p.border);
 
-        // Plot smooth 2-pole SVF response across log frequency axis 30 Hz .. 20 kHz
-        float q_val = 0.65f + reso * 4.8f * clampf((0.99f - lpf) * 10.0f, 0.0f, 1.0f);
+        // Exact Q matching DspEngine::compute_svf_coeffs (k = 1.85 - eff_reso * 1.55 -> Q = 1 / k!)
+        float eff_reso = reso * clampf((0.99f - lpf) * 10.0f, 0.0f, 1.0f);
+        float k_svf = clampf(1.85f - eff_reso * 1.55f, 0.22f, 2.0f);
+        float q_val = 1.0f / k_svf;
         int prev_x = px + 2, prev_y = unity_y;
         int peak_x = px + 2, peak_y = unity_y;
         float best_y = 999.0f;
@@ -375,15 +584,11 @@ void SoundShaperWidget::render_body(const WidgetContext& ctx, Canvas& c, const P
             float denom = sqrtf((1.0f - w2) * (1.0f - w2) + (w / q_val) * (w / q_val));
             float mag = 1.0f / (denom > 0.08f ? denom : 0.08f);
             float db = 20.0f * log10f(mag > 0.01f ? mag : 0.01f);
-            // Map +14 dB (top) .. 0 dB (unity_y) .. -28 dB (bottom)
             int cy = unity_y - static_cast<int>(db * (static_cast<float>(ph - 12) / 42.0f));
             cy = clampi(cy, py + 3, base_y);
             int cx = px + 2 + i;
 
-            // Soft shaded passband fill below curve
-            if (base_y > cy) {
-                c.fill_alpha(cx, cy, 2, base_y - cy, p.sky, 68);
-            }
+            if (base_y > cy) c.fill_alpha(cx, cy, 2, base_y - cy, p.sky, 68);
             if (i > 0) c.draw_line(prev_x, prev_y, cx, cy, p.accent, 2);
             if (static_cast<float>(cy) < best_y) {
                 best_y = static_cast<float>(cy);
@@ -393,12 +598,9 @@ void SoundShaperWidget::render_body(const WidgetContext& ctx, Canvas& c, const P
             prev_x = cx;
             prev_y = cy;
         }
-        // Highlight cutoff knee / resonance peak dot
         int cut_x = px + 2 + static_cast<int>((logf(fc_hz / 30.0f) / logf(20000.0f / 30.0f)) * (pw - 4));
         c.fill(clampi(cut_x, px + 2, px + pw - 3), py + 2, 1, ph - 4, p.amber);
-        if (reso > 0.22f && lpf < 0.96f) {
-            c.fill_circle(peak_x, peak_y, 3, p.amber);
-        }
+        if (reso > 0.22f && lpf < 0.96f) c.fill_circle(peak_x, peak_y, 3, p.amber);
 
         c.text(kFont10, px, y0 + h - 15, "Low (Bass)", p.ink_dim);
         c.text_center(kFont10, px + pw / 2, y0 + h - 15, "Mid", p.ink_dim);
@@ -431,20 +633,18 @@ void SoundShaperWidget::render_body(const WidgetContext& ctx, Canvas& c, const P
         int x_end = x_peak + 24 + static_cast<int>(dec_norm * (pw - 24 - (x_peak - x_start)));
         x_end = clampi(x_end, x_peak + 16, px + pw - 8);
 
-        // Translucent fill inside Attack -> Decay envelope polygon
         for (int x = x_start; x <= x_end; ++x) {
             float env_y_frac = 0.0f;
             if (x <= x_peak) {
                 env_y_frac = static_cast<float>(x - x_start) / static_cast<float>(x_peak - x_start > 0 ? x_peak - x_start : 1);
             } else {
                 float t = static_cast<float>(x - x_peak) / static_cast<float>(x_end - x_peak > 0 ? x_end - x_peak : 1);
-                env_y_frac = (1.0f - t) * (1.0f - t); // Natural exponential decay curve!
+                env_y_frac = (1.0f - t) * (1.0f - t);
             }
             int yy = base_y - static_cast<int>(env_y_frac * (base_y - top_y));
             if (base_y > yy) c.fill_alpha(x, yy, 1, base_y - yy, p.green, 72);
         }
 
-        // Crisp Attack ramp + exponential Decay outline
         c.draw_line(x_start, base_y, x_peak, top_y, p.green, 2);
         int lx = x_peak, ly = top_y;
         for (int i = 1; i <= 24; ++i) {
@@ -456,7 +656,6 @@ void SoundShaperWidget::render_body(const WidgetContext& ctx, Canvas& c, const P
         }
         c.fill_circle(x_peak, top_y, 4, p.amber);
 
-        // Live DSP amplitude dot bouncing in real time!
         float live_env = clampf(s.dsp().active_env_level(), 0.0f, 1.0f);
         int ey = base_y - static_cast<int>(live_env * (base_y - top_y));
         c.fill_circle(x_peak, ey, 4, p.ink);
@@ -465,7 +664,7 @@ void SoundShaperWidget::render_body(const WidgetContext& ctx, Canvas& c, const P
         return;
     }
 
-    // SpaceTail (2.3): Live Echo Ping-Pong Bars + Reverb Room Halo (matching knob % exactly!)
+    // SpaceTail (2.3)
     float dly_norm = clampf(s.dsp().master_dly_send() / 0.85f, 0.0f, 1.0f);
     float rev_norm = clampf(s.dsp().master_rev_send() / 0.85f, 0.0f, 1.0f);
     char hdr[48];
@@ -478,17 +677,15 @@ void SoundShaperWidget::render_body(const WidgetContext& ctx, Canvas& c, const P
     c.rect(px, py, pw, ph, p.border);
 
     int base_y = py + ph - 4;
-    int top_bar_y = py + 17; // Clean label zone above bars & reverb halo!
+    int top_bar_y = py + 17;
     int max_bh = base_y - top_bar_y;
 
-    // Shimmering Reverb room halo cleanly below the top label zone
     int rev_w = static_cast<int>(rev_norm * (pw - 24));
     if (rev_w > 4) {
         c.fill_alpha(px + 12, top_bar_y, rev_w, max_bh, p.sky, static_cast<uint8_t>(24 + rev_norm * 68));
         c.rect(px + 12, top_bar_y, rev_w, max_bh, p.sky);
     }
 
-    // Original Dry Hit bar + 5 fading Ping-Pong dotted-8th Echo bars (L / R alternating!)
     int hit_x = px + 24;
     c.fill(hit_x, top_bar_y, 14, max_bh, p.accent);
     c.text_center(kFont10, hit_x + 7, py + 1, "HIT", p.accent);
@@ -511,7 +708,7 @@ void SoundShaperWidget::render_body(const WidgetContext& ctx, Canvas& c, const P
 }
 
 void SoundShaperWidget::get_pad_leds(const WidgetContext& ctx, uint8_t out_rgb[kNumPads][3]) const {
-    memset(out_rgb, 0, kNumPads * 3); // Unused P5..P16 completely OFF!
+    memset(out_rgb, 0, kNumPads * 3);
     const Studio& s = ctx.studio;
     const ShaperViz viz = ctx.lesson.shaper_viz;
 
@@ -526,7 +723,11 @@ void SoundShaperWidget::get_pad_leds(const WidgetContext& ctx, uint8_t out_rgb[k
         return;
     }
 
-    // Filter, Envelope, Space: bottom 4 pads glow Sky / Emerald / Role colors
+    if (viz == ShaperViz::WaveformTrim || viz == ShaperViz::PitchSync) {
+        out_rgb[0][0] = 28; out_rgb[0][1] = 112; out_rgb[0][2] = 66;
+        return;
+    }
+
     static const Rgb kSpaceCols[4] = {
         {110, 38, 22}, {116, 78, 18}, {32, 102, 66}, {36, 84, 122}
     };

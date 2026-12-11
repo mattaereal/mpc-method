@@ -389,7 +389,7 @@ void StepGridWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pale
     } else if (lanes > 1) {
         char compact[22];
         snprintf(compact, sizeof(compact), "< %s >", edit_lbl);
-        c.text_center(kFont11B, px0 + pw / 2, my0 + 4 * (cell + gap) + 3, compact, cur_col);
+        c.text_center(kFont10, px0 + pw / 2, my0 + 4 * (cell + gap) + 4, compact, cur_col);
         c.text_center(kFont10, px0 + pw / 2, py0 + ph - 14, "Wheel: Lane", p.ink_dim);
     } else {
         c.text_center(kFont10, px0 + pw / 2, my0 + 4 * (cell + gap) + 4, edit_lbl, cur_col);

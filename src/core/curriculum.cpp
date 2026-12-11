@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: MIT
 #include "curriculum.h"
+#include "json_mini.h"
 #include "math_util.h"
 
+#include <dirent.h>
+#include <memory>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace mm {
 
@@ -53,7 +58,7 @@ void set_lane(LessonSpec& l, int idx, uint8_t pad_slot, uint8_t color_idx,
 }
 
 void add_preset(LessonSpec& l, const char* name, float bpm,
-                const char* p0, const char* p1 = nullptr, const char* p2 = nullptr) {
+                const char* p0, const char* p1 = nullptr, const char* p2 = nullptr, const char* p3 = nullptr) {
     if (l.preset_count >= kMaxPresets) return;
     StepPreset& pr = l.presets[l.preset_count++];
     str_copy(pr.name, sizeof(pr.name), name);
@@ -61,7 +66,7 @@ void add_preset(LessonSpec& l, const char* name, float bpm,
     str_copy(pr.patterns[0], sizeof(pr.patterns[0]), p0 ? p0 : "................");
     str_copy(pr.patterns[1], sizeof(pr.patterns[1]), p1 ? p1 : "................");
     str_copy(pr.patterns[2], sizeof(pr.patterns[2]), p2 ? p2 : "................");
-    str_copy(pr.patterns[3], sizeof(pr.patterns[3]), "................");
+    str_copy(pr.patterns[3], sizeof(pr.patterns[3]), p3 ? p3 : "................");
 }
 
 void add_shaper_preset(LessonSpec& l, const char* name, float p1, float p2) {
@@ -79,12 +84,118 @@ constexpr uint32_t kNavButtons =
 constexpr uint32_t kTransportButtons =
     kNavButtons | btn_bit(Button::Play) | btn_bit(Button::Stop);
 
+WidgetKind parse_widget_kind(const char* s) {
+    if (str_eq(s, "StepGrid")) return WidgetKind::StepGrid;
+    if (str_eq(s, "SoundShaper")) return WidgetKind::SoundShaper;
+    if (str_eq(s, "Playground")) return WidgetKind::Playground;
+    if (str_eq(s, "CompareQuiz")) return WidgetKind::CompareQuiz;
+    if (str_eq(s, "ArrangeSlots")) return WidgetKind::ArrangeSlots;
+    return WidgetKind::PadLab;
+}
+
+PadLabSub parse_pad_lab_sub(const char* s) {
+    if (str_eq(s, "LiveRecBridge")) return PadLabSub::LiveRecBridge;
+    if (str_eq(s, "ScalePads")) return PadLabSub::ScalePads;
+    if (str_eq(s, "ChordBuilder")) return PadLabSub::ChordBuilder;
+    if (str_eq(s, "ChopFlip")) return PadLabSub::ChopFlip;
+    return PadLabSub::MeetSounds;
+}
+
+ShaperViz parse_shaper_viz(const char* s) {
+    if (str_eq(s, "FilterCurve")) return ShaperViz::FilterCurve;
+    if (str_eq(s, "EnvelopeGraph")) return ShaperViz::EnvelopeGraph;
+    if (str_eq(s, "SpaceTail")) return ShaperViz::SpaceTail;
+    if (str_eq(s, "WaveformTrim")) return ShaperViz::WaveformTrim;
+    if (str_eq(s, "PitchSync")) return ShaperViz::PitchSync;
+    return ShaperViz::TempoGauge;
+}
+
+KnobParam parse_knob_param(const char* s) {
+    if (str_eq(s, "Bpm")) return KnobParam::Bpm;
+    if (str_eq(s, "Swing")) return KnobParam::Swing;
+    if (str_eq(s, "Quantize")) return KnobParam::Quantize;
+    if (str_eq(s, "MasterLpf")) return KnobParam::MasterLpf;
+    if (str_eq(s, "MasterReso")) return KnobParam::MasterReso;
+    if (str_eq(s, "MasterHpf")) return KnobParam::MasterHpf;
+    if (str_eq(s, "SynthAttack")) return KnobParam::SynthAttack;
+    if (str_eq(s, "SynthDecay")) return KnobParam::SynthDecay;
+    if (str_eq(s, "MasterDelay")) return KnobParam::MasterDelay;
+    if (str_eq(s, "MasterReverb")) return KnobParam::MasterReverb;
+    if (str_eq(s, "BedLevel")) return KnobParam::BedLevel;
+    if (str_eq(s, "MicroShift")) return KnobParam::MicroShift;
+    if (str_eq(s, "PadStart")) return KnobParam::PadStart;
+    if (str_eq(s, "PadEnd")) return KnobParam::PadEnd;
+    if (str_eq(s, "PadTune")) return KnobParam::PadTune;
+    if (str_eq(s, "PadAttack")) return KnobParam::PadAttack;
+    if (str_eq(s, "PadDecay")) return KnobParam::PadDecay;
+    if (str_eq(s, "PadLevel")) return KnobParam::PadLevel;
+    return KnobParam::None;
+}
+
+GoalKind parse_goal_kind(const char* s) {
+    if (str_eq(s, "TapPads")) return GoalKind::TapPads;
+    if (str_eq(s, "PlaceSteps")) return GoalKind::PlaceSteps;
+    if (str_eq(s, "MoveParam")) return GoalKind::MoveParam;
+    if (str_eq(s, "RecordHits")) return GoalKind::RecordHits;
+    if (str_eq(s, "PassQuiz")) return GoalKind::PassQuiz;
+    if (str_eq(s, "ArrangeDrop")) return GoalKind::ArrangeDrop;
+    return GoalKind::None;
+}
+
+uint16_t parse_top_badges(const JsonVal* arr) {
+    if (!arr || !arr->is_arr()) return kTopTitle;
+    uint16_t mask = 0;
+    for (const auto& v : arr->arr) {
+        if (!v.is_str()) continue;
+        if (v.str == "Title") mask |= kTopTitle;
+        else if (v.str == "Transport") mask |= kTopTransport;
+        else if (v.str == "Bpm") mask |= kTopBpm;
+        else if (v.str == "Swing") mask |= kTopSwing;
+        else if (v.str == "Quantize") mask |= kTopQuantize;
+        else if (v.str == "BarBeat") mask |= kTopBarBeat;
+    }
+    return mask ? mask : kTopTitle;
+}
+
+uint32_t parse_buttons_mask(const JsonVal* arr, WidgetKind wk) {
+    uint32_t m = kNavButtons;
+    if (!arr || !arr->is_arr()) {
+        if (wk == WidgetKind::Playground) {
+            return kTransportButtons | btn_bit(Button::SeqRecord) | btn_bit(Button::Erase) |
+                   btn_bit(Button::Minus) | btn_bit(Button::Plus) | btn_bit(Button::TapTempo) |
+                   btn_bit(Button::Seq) | btn_bit(Button::Sample) | btn_bit(Button::Mute) |
+                   btn_bit(Button::KnobFx) | btn_bit(Button::SixteenLevels) |
+                   btn_bit(Button::Chop) | btn_bit(Button::PadBank);
+        }
+        return kTransportButtons;
+    }
+    for (const auto& v : arr->arr) {
+        if (!v.is_str()) continue;
+        const std::string& b = v.str;
+        if (b == "Play") m |= btn_bit(Button::Play);
+        else if (b == "Stop") m |= btn_bit(Button::Stop);
+        else if (b == "Minus") m |= btn_bit(Button::Minus);
+        else if (b == "Plus") m |= btn_bit(Button::Plus);
+        else if (b == "TapTempo") m |= btn_bit(Button::TapTempo);
+        else if (b == "SeqRecord") m |= btn_bit(Button::SeqRecord);
+        else if (b == "Erase") m |= btn_bit(Button::Erase);
+        else if (b == "Seq") m |= btn_bit(Button::Seq);
+        else if (b == "Sample") m |= btn_bit(Button::Sample);
+        else if (b == "Mute") m |= btn_bit(Button::Mute);
+        else if (b == "KnobFx") m |= btn_bit(Button::KnobFx);
+        else if (b == "SixteenLevels") m |= btn_bit(Button::SixteenLevels);
+        else if (b == "Chop") m |= btn_bit(Button::Chop);
+        else if (b == "PadBank") m |= btn_bit(Button::PadBank);
+    }
+    return m;
+}
+
 } // namespace
 
 void load_builtin_course(CourseData& out) {
     memset(&out, 0, sizeof(out));
     str_copy(out.id, sizeof(out.id), "01-mpc-fundamentals");
-    str_copy(out.title, sizeof(out.title), "Beats, Groove & Sound");
+    str_copy(out.title, sizeof(out.title), "Beats, Sound & Songcraft");
     str_copy(out.author, sizeof(out.author), "MPC Method");
 
     // 16 curated real instrument pads (Acoustic/Vintage drums + 1977 Fender Rhodes Mark I)
@@ -127,24 +238,28 @@ void load_builtin_course(CourseData& out) {
 
     str_copy(out.credits[1].file, sizeof(out.credits[1].file), "kick/snare/hats/toms/bass");
     str_copy(out.credits[1].license, sizeof(out.credits[1].license), "GS-v2.0 Open");
-    str_copy(out.credits[1].author, sizeof(out.credits[1].author), "GeneralUser GS (S. C. Collins)");
+    str_copy(out.credits[1].author, sizeof(out.credits[1].author), "S. Christian Collins (GeneralUser GS)");
 
-    // Units
-    out.unit_count = 3;
+    // 6 Units covering complete producer journey -> MPC Playground!
+    out.unit_count = 6;
     str_copy(out.units[0].title, sizeof(out.units[0].title), "1. Make Beats");
     str_copy(out.units[0].subtitle, sizeof(out.units[0].subtitle), "Sounds, Grid, Tempo, Swing & Live");
     str_copy(out.units[1].title, sizeof(out.units[1].title), "2. Shape Sound");
     str_copy(out.units[1].subtitle, sizeof(out.units[1].subtitle), "Filters, Envelopes, Reverb & Echo");
-    str_copy(out.units[2].title, sizeof(out.units[2].title), "MPC Playground");
-    str_copy(out.units[2].subtitle, sizeof(out.units[2].subtitle), "Full 4-Track MPC Workstation");
+    str_copy(out.units[2].title, sizeof(out.units[2].title), "3. Notes & Bass");
+    str_copy(out.units[2].subtitle, sizeof(out.units[2].subtitle), "Scales, Chords, Bass Lock & Ear Check");
+    str_copy(out.units[3].title, sizeof(out.units[3].title), "4. Sample & Chop");
+    str_copy(out.units[3].subtitle, sizeof(out.units[3].subtitle), "Trim Zero-Cross, Loop Chops & Pitch Sync");
+    str_copy(out.units[4].title, sizeof(out.units[4].title), "5. Song & Drops");
+    str_copy(out.units[4].subtitle, sizeof(out.units[4].subtitle), "Sequences A/B & Live Performance Drops");
+    str_copy(out.units[5].title, sizeof(out.units[5].title), "MPC Playground");
+    str_copy(out.units[5].subtitle, sizeof(out.units[5].subtitle), "Full 4-Track MPC 1.4 Workstation");
 
-    out.lesson_count = 11;
+    out.lesson_count = 19;
 
     // -------------------------------------------------------------------------
-    // UNIT 1: MAKE BEATS (7 bite-sized interactive lessons)
+    // UNIT 1: MAKE BEATS (Lessons 0..6 -> 1.1..1.7)
     // -------------------------------------------------------------------------
-
-    // 0: 1.1 Meet the Sounds (Zero jargon, zero knobs, only 4 glowing pads!)
     {
         LessonSpec& l = out.lessons[0];
         str_copy(l.id, sizeof(l.id), "u1-01-meet-sounds");
@@ -169,7 +284,6 @@ void load_builtin_course(CourseData& out) {
         l.lab_pads[3] = 3; str_copy(l.lab_captions[3], sizeof(l.lab_captions[3]), "Warm keys (harmony)");
     }
 
-    // 1: 1.2 The Kick Pulse (Consistent 1-Beat-per-Row StepGrid, Col 0 only!)
     {
         LessonSpec& l = out.lessons[1];
         str_copy(l.id, sizeof(l.id), "u1-02-kick-pulse");
@@ -197,7 +311,6 @@ void load_builtin_course(CourseData& out) {
         add_preset(l, "Half-Time",     90.0f,  "x...............");
     }
 
-    // 2: 1.3 Backbeat Snare (2 lanes, carries Kick forward!)
     {
         LessonSpec& l = out.lessons[2];
         str_copy(l.id, sizeof(l.id), "u1-03-backbeat-snare");
@@ -215,11 +328,11 @@ void load_builtin_course(CourseData& out) {
         set_softkeys(l.chrome, "B1: Topics", "B2: Example", "B3: Next >");
         l.goal.kind = GoalKind::PlaceSteps;
         l.goal.target_lane = 1;
-        l.goal.target_mask = (1u << 4) | (1u << 12); // Beats 2 & 4
+        l.goal.target_mask = (1u << 4) | (1u << 12);
         l.goal.min_hits = 2;
         l.grid_subdivision = 4;
         l.grid_lane_count = 2;
-        l.grid_initial_lane = 1; // Snare ready to place!
+        l.grid_initial_lane = 1;
         set_lane(l, 0, 0, 0, "Kick",  "x.......x.......");
         set_lane(l, 1, 1, 1, "Snare", "................");
         add_preset(l, "Backbeat 2&4",  96.0f,  "x.......x.......", "....x.......x...");
@@ -227,7 +340,6 @@ void load_builtin_course(CourseData& out) {
         add_preset(l, "Dub Drop",      84.0f,  "x...............", "........x.......");
     }
 
-    // 3: 1.4 Hi-Hats & Genres (3 lanes, opens Col 2 '&' for 8th notes!)
     {
         LessonSpec& l = out.lessons[3];
         str_copy(l.id, sizeof(l.id), "u1-04-hihats-genres");
@@ -246,9 +358,9 @@ void load_builtin_course(CourseData& out) {
         l.goal.kind = GoalKind::PlaceSteps;
         l.goal.target_lane = 2;
         l.goal.min_hits = 4;
-        l.grid_subdivision = 8; // Cols 0 & 2 active!
+        l.grid_subdivision = 8;
         l.grid_lane_count = 3;
-        l.grid_initial_lane = 2; // Closed Hat selected!
+        l.grid_initial_lane = 2;
         set_lane(l, 0, 0, 0, "Kick",       "x.......x.x.....");
         set_lane(l, 1, 1, 1, "Snare",      "....x.......x...");
         set_lane(l, 2, 2, 2, "Closed Hat", "x.o.x.o.x.o.x.o.");
@@ -258,7 +370,6 @@ void load_builtin_course(CourseData& out) {
         add_preset(l, "Clear Hats",      0.0f,   "x.......x.......", "....x.......x...", "................");
     }
 
-    // 4: 1.5 Tempo (BPM) (First time BPM & Tap Tempo appear!)
     {
         LessonSpec& l = out.lessons[4];
         str_copy(l.id, sizeof(l.id), "u1-05-tempo-bpm");
@@ -278,7 +389,7 @@ void load_builtin_course(CourseData& out) {
         l.chrome.wheel_param = KnobParam::None;
         set_softkeys(l.chrome, "B1: Topics", "B2: Speed", "B3: Next >");
         l.goal.kind = GoalKind::MoveParam;
-        l.goal.min_delta = 0.08f; // ~10 BPM change
+        l.goal.min_delta = 0.08f;
         l.shaper_init_p1 = (90.0f - 60.0f) / 115.0f;
         add_shaper_preset(l, "124 House",   (124.0f - 60.0f) / 115.0f, 0.0f);
         add_shaper_preset(l, "165 DnB",     (165.0f - 60.0f) / 115.0f, 0.0f);
@@ -286,7 +397,6 @@ void load_builtin_course(CourseData& out) {
         add_shaper_preset(l, "90 Hip-Hop",  (90.0f - 60.0f) / 115.0f, 0.0f);
     }
 
-    // 5: 1.6 16th Bounce & Swing (All 16 pads open + visual e & a shift!)
     {
         LessonSpec& l = out.lessons[5];
         str_copy(l.id, sizeof(l.id), "u1-06-swing-16ths");
@@ -295,18 +405,16 @@ void load_builtin_course(CourseData& out) {
         str_copy(l.title, sizeof(l.title), "16th Bounce & Swing");
         str_copy(l.prompt, sizeof(l.prompt), "Cols 2 & 4 are 'e' & 'a'. Knob 1 = Swing, Wheel = Lane!");
         str_copy(l.why, sizeof(l.why),
-                 "Splitting every beat into four gives 16th notes: 1 - e - & - a. Classic MPC Swing delays ONLY the 'e' and 'a' columns (Columns 2 and 4). Turn Knob 1 up to 58-64% and watch those columns pull back into classic head-nod bounce. Turn the Wheel anytime to switch between Kick, Snare, and Hat lanes.");
+                 "Splitting every beat into four gives 16th notes: 1, e, &, a. Classic MPC Swing delays ONLY the 'e' and 'a' columns (Columns 2 and 4). Turn Knob 1 up to 58-64% and watch those columns pull back into classic head-nod bounce. Turn the Wheel anytime to switch between Kick, Snare, and Hat lanes.");
         l.widget = WidgetKind::StepGrid;
         l.default_bpm = 92.0f;
-        l.carry_pattern = false; // Seed an unmistakable 16th groove so Swing works immediately!
-        l.enable_chord_bed = false;
+        l.carry_pattern = false;
         l.chrome.top_badges = kTopTitle | kTopTransport | kTopBpm | kTopSwing;
         l.chrome.enabled_buttons = kTransportButtons | btn_bit(Button::Minus) | btn_bit(Button::Plus);
         add_knob(l.chrome, KnobParam::Swing, "MPC Swing");
-        l.chrome.wheel_param = KnobParam::None;
         set_softkeys(l.chrome, "B1: Topics", "B2: Pattern", "B3: Next >");
         l.goal.kind = GoalKind::MoveParam;
-        l.goal.min_delta = 0.28f; // Swing >= ~55%
+        l.goal.min_delta = 0.28f;
         l.grid_subdivision = 16;
         l.grid_lane_count = 3;
         l.grid_initial_lane = 0;
@@ -319,7 +427,6 @@ void load_builtin_course(CourseData& out) {
         add_preset(l, "Straight 8ths",  92.0f, "x.......x.x.....", "....x.......x...", "x.o.x.o.x.o.x.o.");
     }
 
-    // 6: 1.7 Play It Live & Snap (Explicit bridge back to finger drumming + Quantize!)
     {
         LessonSpec& l = out.lessons[6];
         str_copy(l.id, sizeof(l.id), "u1-07-play-live-snap");
@@ -328,7 +435,7 @@ void load_builtin_course(CourseData& out) {
         str_copy(l.title, sizeof(l.title), "Play It Live & Snap");
         str_copy(l.prompt, sizeof(l.prompt), "Press SEQ REC to play Pads 1-4. K1 = Snap, Wheel = Step.");
         str_copy(l.why, sizeof(l.why),
-                 "Now switch from clicking steps to playing live like a drummer! Pads 1 to 4 are Kick, Snare, Hat, and Rhodes again. Press SEQ REC to record over the warm 2-bar loop. Turn Knob 1 for Snap (Quantize: OFF, 50%, 100%). Turn the Wheel (or -/+) to move the amber cursor across all 32 steps, then press ERASE to delete that step.");
+                 "Now switch from clicking steps to playing live like a drummer! Pads 1 to 4 are Kick, Snare, Hat, and Rhodes again. Press SEQ REC to record over the warm 2-bar loop. Turn Knob 1 for Snap (Quantize: OFF, 50%, 100%). Turn the Wheel or -/+ to move the amber cursor across all 32 steps, then press ERASE to delete that step.");
         l.widget = WidgetKind::PadLab;
         l.pad_lab_sub = PadLabSub::LiveRecBridge;
         l.default_bpm = 90.0f;
@@ -338,7 +445,6 @@ void load_builtin_course(CourseData& out) {
         l.chrome.enabled_buttons = kTransportButtons | btn_bit(Button::SeqRecord) |
                                    btn_bit(Button::Erase) | btn_bit(Button::Minus) | btn_bit(Button::Plus);
         add_knob(l.chrome, KnobParam::Quantize, "Snap (Quantize)");
-        l.chrome.wheel_param = KnobParam::None;
         set_softkeys(l.chrome, "B1: Topics", "B2: Clear Beat", "B3: Next >");
         l.goal.kind = GoalKind::RecordHits;
         l.goal.min_hits = 4;
@@ -350,10 +456,8 @@ void load_builtin_course(CourseData& out) {
     }
 
     // -------------------------------------------------------------------------
-    // UNIT 2: SHAPE SOUND (Ableton Learning Synths on MPC, 3 visual lessons)
+    // UNIT 2: SHAPE SOUND (Lessons 7..9 -> 2.1..2.3)
     // -------------------------------------------------------------------------
-
-    // 7: 2.1 Low-Pass Filter & Resonance (Live 20Hz-20kHz curve over PolyBLEP Saw Chord!)
     {
         LessonSpec& l = out.lessons[7];
         str_copy(l.id, sizeof(l.id), "u2-01-lowpass-filter");
@@ -362,7 +466,7 @@ void load_builtin_course(CourseData& out) {
         str_copy(l.title, sizeof(l.title), "Low-Pass Filter");
         str_copy(l.prompt, sizeof(l.prompt), "Low-Pass cuts highs. K1 Cutoff, K2 Reso, Wheel = Sound.");
         str_copy(l.why, sizeof(l.why),
-                 "A Low-Pass Filter lets low frequencies pass and rolls off bright highs above the Cutoff point, creating that warm underwater club sound. Resonance boosts a sharp peak right at the Cutoff edge. Turn Knob 1 for Cutoff, Knob 2 for Resonance, and turn the Wheel (or B2) to switch between Saw, Square, and Rhodes.");
+                 "A Low-Pass Filter lets low frequencies pass and rolls off bright highs above the Cutoff point, creating that warm underwater club sound. Resonance boosts a sharp peak right at the Cutoff edge. Turn Knob 1 for Cutoff, Knob 2 for Resonance, and turn the Wheel or B2 to switch between Saw, Square, and Rhodes.");
         l.widget = WidgetKind::SoundShaper;
         l.shaper_viz = ShaperViz::FilterCurve;
         l.default_bpm = 94.0f;
@@ -371,18 +475,16 @@ void load_builtin_course(CourseData& out) {
         l.chrome.enabled_buttons = kTransportButtons;
         add_knob(l.chrome, KnobParam::MasterLpf,  "Cutoff");
         add_knob(l.chrome, KnobParam::MasterReso, "Resonance");
-        l.chrome.wheel_param = KnobParam::None;
         set_softkeys(l.chrome, "B1: Topics", "B2: Sound", "B3: Next >");
         l.goal.kind = GoalKind::MoveParam;
         l.goal.min_delta = 0.25f;
-        l.shaper_init_p1 = 0.88f; // Open bright saw so sweeping down is unmistakable!
+        l.shaper_init_p1 = 0.88f;
         l.shaper_init_p2 = 0.28f;
         add_shaper_preset(l, "Saw Synth",    0.88f, 0.28f);
         add_shaper_preset(l, "Square Synth", 0.72f, 0.42f);
         add_shaper_preset(l, "Rhodes+Drums", 0.65f, 0.22f);
     }
 
-    // 8: 2.2 Attack & Decay Envelope (Live ADSR polygon + amplitude dot!)
     {
         LessonSpec& l = out.lessons[8];
         str_copy(l.id, sizeof(l.id), "u2-02-attack-decay");
@@ -391,7 +493,7 @@ void load_builtin_course(CourseData& out) {
         str_copy(l.title, sizeof(l.title), "Attack & Decay");
         str_copy(l.prompt, sizeof(l.prompt), "K1 Attack, K2 Decay shape the wave. Wheel = Preset!");
         str_copy(l.why, sizeof(l.why),
-                 "An Envelope shapes how loud a sound is over time. Short Attack + short Decay turns a synth wave into a punchy funk pluck. Slow Attack + long Decay turns the exact same sound into a floating cinematic pad. Turn Knob 1 for Attack, Knob 2 for Decay, and turn the Wheel (or B2) to compare presets.");
+                 "An Envelope shapes how loud a sound is over time. Short Attack plus short Decay turns a synth wave into a punchy funk pluck. Slow Attack plus long Decay turns the exact same sound into a floating cinematic pad. Turn Knob 1 for Attack, Knob 2 for Decay, and turn the Wheel or B2 to compare presets.");
         l.widget = WidgetKind::SoundShaper;
         l.shaper_viz = ShaperViz::EnvelopeGraph;
         l.default_bpm = 94.0f;
@@ -400,18 +502,16 @@ void load_builtin_course(CourseData& out) {
         l.chrome.enabled_buttons = kTransportButtons;
         add_knob(l.chrome, KnobParam::SynthAttack, "Attack");
         add_knob(l.chrome, KnobParam::SynthDecay,  "Decay");
-        l.chrome.wheel_param = KnobParam::None;
         set_softkeys(l.chrome, "B1: Topics", "B2: Preset", "B3: Next >");
         l.goal.kind = GoalKind::MoveParam;
         l.goal.min_delta = 0.22f;
-        l.shaper_init_p1 = 0.05f; // Crisp start
-        l.shaper_init_p2 = 0.35f; // Medium pluck
+        l.shaper_init_p1 = 0.05f;
+        l.shaper_init_p2 = 0.35f;
         add_shaper_preset(l, "Tight Pluck", 0.02f, 0.14f);
         add_shaper_preset(l, "Warm Keys",   0.08f, 0.46f);
         add_shaper_preset(l, "Slow Swell",  0.72f, 0.85f);
     }
 
-    // 9: 2.3 Space: Reverb & Echo (Live dotted-8th ping-pong taps & room halo!)
     {
         LessonSpec& l = out.lessons[9];
         str_copy(l.id, sizeof(l.id), "u2-03-reverb-echo");
@@ -420,7 +520,7 @@ void load_builtin_course(CourseData& out) {
         str_copy(l.title, sizeof(l.title), "Reverb & Echo");
         str_copy(l.prompt, sizeof(l.prompt), "K1 Echo repeats on beat, K2 Reverb adds room. Wheel = Space.");
         str_copy(l.why, sizeof(l.why),
-                 "Dry sounds sit right in your face. Delay (Echo) bounces rhythmic repeats between Left and Right speakers synced to your BPM. Reverb puts your chords and snare inside a real room or hall. Turn Knob 1 for Echo, Knob 2 for Reverb, and turn the Wheel (or B2) to switch Dry, Dub, and Hall presets.");
+                 "Dry sounds sit right in your face. Delay (Echo) bounces rhythmic repeats between Left and Right speakers synced to your BPM. Reverb puts your chords and snare inside a real room or hall. Turn Knob 1 for Echo, Knob 2 for Reverb, and turn the Wheel or B2 to switch Dry, Dub, and Hall presets.");
         l.widget = WidgetKind::SoundShaper;
         l.shaper_viz = ShaperViz::SpaceTail;
         l.default_bpm = 90.0f;
@@ -429,8 +529,7 @@ void load_builtin_course(CourseData& out) {
         l.chrome.enabled_buttons = kTransportButtons;
         add_knob(l.chrome, KnobParam::MasterDelay,  "Echo (Delay)");
         add_knob(l.chrome, KnobParam::MasterReverb, "Reverb (Room)");
-        l.chrome.wheel_param = KnobParam::None;
-        set_softkeys(l.chrome, "B1: Topics", "B2: Space", "B3: Studio >");
+        set_softkeys(l.chrome, "B1: Topics", "B2: Space", "B3: Next >");
         l.goal.kind = GoalKind::MoveParam;
         l.goal.min_delta = 0.22f;
         l.shaper_init_p1 = 0.32f;
@@ -441,34 +540,499 @@ void load_builtin_course(CourseData& out) {
     }
 
     // -------------------------------------------------------------------------
-    // UNIT 3: OPEN MPC PLAYGROUND (Full 4-track workstation!)
+    // UNIT 3: NOTES, CHORDS & BASS (Lessons 10..13 -> 3.1..3.4)
     // -------------------------------------------------------------------------
     {
         LessonSpec& l = out.lessons[10];
-        str_copy(l.id, sizeof(l.id), "mpc-playground");
+        str_copy(l.id, sizeof(l.id), "u3-01-pitch-scales");
         l.unit_idx = 2;
+        str_copy(l.code, sizeof(l.code), "3.1");
+        str_copy(l.title, sizeof(l.title), "Pitch & Scales");
+        str_copy(l.prompt, sizeof(l.prompt), "Pads 1-8 play D Minor scale (red = home D). Wheel = Sound.");
+        str_copy(l.why, sizeof(l.why),
+                 "A Scale is a curated set of notes that always sound good together. Here Pads 1 to 8 lock to D Minor Pentatonic (D, F, G, A, C, D, F, G), just like Akai 1.4's 16 Levels Scale Mode. Red pads mark 'home' (D). Tap any order to improvise a melody, or press PLAY to jam over drums.");
+        l.widget = WidgetKind::PadLab;
+        l.pad_lab_sub = PadLabSub::ScalePads;
+        l.default_bpm = 90.0f;
+        l.chrome.top_badges = kTopTitle | kTopTransport;
+        l.chrome.enabled_buttons = kTransportButtons;
+        set_softkeys(l.chrome, "B1: Topics", "B2: Sound", "B3: Next >");
+        l.goal.kind = GoalKind::TapPads;
+        l.goal.min_hits = 5;
+        l.lab_pad_count = 8;
+        static const char* kNotes[8] = {"D3", "F3", "G3", "A3", "C4", "D4", "F4", "G4"};
+        for (int i = 0; i < 8; ++i) {
+            l.lab_pads[i] = static_cast<uint8_t>(i);
+            str_copy(l.lab_captions[i], sizeof(l.lab_captions[i]), kNotes[i]);
+        }
+    }
+
+    {
+        LessonSpec& l = out.lessons[11];
+        str_copy(l.id, sizeof(l.id), "u3-02-build-chord");
+        l.unit_idx = 2;
+        str_copy(l.code, sizeof(l.code), "3.2");
+        str_copy(l.title, sizeof(l.title), "Build a Chord");
+        str_copy(l.prompt, sizeof(l.prompt), "Tap Pads 1 to 4 to stack notes: 1 Note -> Triad -> 7th -> Dm9!");
+        str_copy(l.why, sizeof(l.why),
+                 "One note gives a melody. Stack 3 notes (Root, 3rd, 5th) and you get a Triad. Add the 7th and 9th notes on top and suddenly you have lush Neo-Soul and House chords! Tap Pads 1 through 4 left to right and watch the piano keyboard fill in. Press B2 to hear a full 4-chord progression.");
+        l.widget = WidgetKind::PadLab;
+        l.pad_lab_sub = PadLabSub::ChordBuilder;
+        l.default_bpm = 90.0f;
+        l.chrome.top_badges = kTopTitle;
+        l.chrome.enabled_buttons = kTransportButtons;
+        set_softkeys(l.chrome, "B1: Topics", "B2: Hear Prog", "B3: Next >");
+        l.goal.kind = GoalKind::TapPads;
+        l.goal.target_mask = 0x000Fu;
+        l.lab_pad_count = 4;
+        l.lab_pads[0] = 0; str_copy(l.lab_captions[0], sizeof(l.lab_captions[0]), "D Note (1 note)");
+        l.lab_pads[1] = 1; str_copy(l.lab_captions[1], sizeof(l.lab_captions[1]), "Dm Triad (3 notes)");
+        l.lab_pads[2] = 2; str_copy(l.lab_captions[2], sizeof(l.lab_captions[2]), "Dm7 (4 notes)");
+        l.lab_pads[3] = 3; str_copy(l.lab_captions[3], sizeof(l.lab_captions[3]), "Dm9 Rhodes (5 notes)");
+    }
+
+    {
+        LessonSpec& l = out.lessons[12];
+        str_copy(l.id, sizeof(l.id), "u3-03-bass-kick-lock");
+        l.unit_idx = 2;
+        str_copy(l.code, sizeof(l.code), "3.3");
+        str_copy(l.title, sizeof(l.title), "Bass & Kick Lock");
+        str_copy(l.prompt, sizeof(l.prompt), "Place Bass hits on the same steps as Kick for tight low-end!");
+        str_copy(l.why, sizeof(l.why),
+                 "Great tracks glue the Bassline to the Kick drum. When Bass lands on the exact same beat as your Kick, they fuse into one punchy low-end hit. Here the Bass follows the Rhodes chord roots automatically (D, G, C, A). Place Bass hits under Beats 1 and 3, then try B2 presets.");
+        l.widget = WidgetKind::StepGrid;
+        l.default_bpm = 92.0f;
+        l.carry_pattern = false;
+        l.enable_chord_bed = false;
+        l.bass_follow_chords = true;
+        l.chrome.top_badges = kTopTitle | kTopTransport | kTopBpm;
+        l.chrome.enabled_buttons = kTransportButtons | btn_bit(Button::Minus) | btn_bit(Button::Plus);
+        set_softkeys(l.chrome, "B1: Topics", "B2: Bassline", "B3: Next >");
+        l.goal.kind = GoalKind::PlaceSteps;
+        l.goal.target_lane = 2;
+        l.goal.min_hits = 3;
+        l.grid_subdivision = 8;
+        l.grid_lane_count = 3;
+        l.grid_initial_lane = 2; // Bass lane active!
+        set_lane(l, 0, 0, 0, "Kick",  "x.......x.x.....");
+        set_lane(l, 1, 1, 1, "Snare", "....x.......x...");
+        set_lane(l, 2, 4, 3, "Bass",  "x...............");
+        add_preset(l, "Kick-Locked",  92.0f, "x.......x.x.....", "....x.......x...", "x.......x.x.....");
+        add_preset(l, "Offbeat Sub",  92.0f, "x.......x.x.....", "....x.......x...", "x.....x.x.....x.");
+        add_preset(l, "House Bounce", 120.0f,"x...x...x...x...", "....x.......x...", "..x...x...x...x.");
+    }
+
+    {
+        LessonSpec& l = out.lessons[13];
+        str_copy(l.id, sizeof(l.id), "u3-04-ear-check");
+        l.unit_idx = 2;
+        str_copy(l.code, sizeof(l.code), "3.4");
+        str_copy(l.title, sizeof(l.title), "Ear Training Check");
+        str_copy(l.prompt, sizeof(l.prompt), "Compare A (Pad 1) vs B (Pad 2). Lock your answer with B3!");
+        str_copy(l.why, sizeof(l.why),
+                 "Real producers trust their ears over numbers on a screen. In these three blind A/B checks, switch freely between Clip A (Pad 1) and Clip B (Pad 2), listen carefully for Swing bounce, Low-Pass warmth, and Echo space, then lock in your pick with B3 or Pad 3.");
+        l.widget = WidgetKind::CompareQuiz;
+        l.default_bpm = 92.0f;
+        l.quiz_round_count = 3;
+        l.chrome.top_badges = kTopTitle | kTopTransport;
+        l.chrome.enabled_buttons = kTransportButtons;
+        set_softkeys(l.chrome, "B1: Topics", "B2: A / B", "B3: Lock In");
+        l.goal.kind = GoalKind::PassQuiz;
+        l.goal.min_hits = 3;
+    }
+
+    // -------------------------------------------------------------------------
+    // UNIT 4: SAMPLING & CHOPS (Lessons 14..16 -> 4.1..4.3)
+    // -------------------------------------------------------------------------
+    {
+        LessonSpec& l = out.lessons[14];
+        str_copy(l.id, sizeof(l.id), "u4-01-trim-dead-air");
+        l.unit_idx = 3;
+        str_copy(l.code, sizeof(l.code), "4.1");
+        str_copy(l.title, sizeof(l.title), "Trim Dead Air");
+        str_copy(l.prompt, sizeof(l.prompt), "K1 Start, K2 End trim sample. B2 Auto-Zero removes clicks!");
+        str_copy(l.why, sizeof(l.why),
+                 "Raw recordings often start with silence or end in mid-wave. Trimming right up to the sound's attack makes pads feel instant under your fingers. Cutting in the middle of a wave causes a loud pop; pressing B2 (Auto-Zero) snaps your start point to the nearest zero-crossing for a clean attack.");
+        l.widget = WidgetKind::SoundShaper;
+        l.shaper_viz = ShaperViz::WaveformTrim;
+        l.default_bpm = 90.0f;
+        l.chrome.top_badges = kTopTitle;
+        l.chrome.enabled_buttons = kTransportButtons;
+        add_knob(l.chrome, KnobParam::PadStart, "Start");
+        add_knob(l.chrome, KnobParam::PadEnd,   "End");
+        set_softkeys(l.chrome, "B1: Topics", "B2: Auto-Zero", "B3: Next >");
+        l.goal.kind = GoalKind::MoveParam;
+        l.goal.min_delta = 0.08f;
+        l.shaper_init_p1 = 0.0f;
+        l.shaper_init_p2 = 1.0f;
+        add_shaper_preset(l, "Rhodes Dm9", 0.0f, 1.0f);
+        add_shaper_preset(l, "Soul Loop",  0.0f, 1.0f);
+        add_shaper_preset(l, "Bass Note",  0.0f, 1.0f);
+    }
+
+    {
+        LessonSpec& l = out.lessons[15];
+        str_copy(l.id, sizeof(l.id), "u4-02-chop-loop");
+        l.unit_idx = 3;
+        str_copy(l.code, sizeof(l.code), "4.2");
+        str_copy(l.title, sizeof(l.title), "Chop a Loop");
+        str_copy(l.prompt, sizeof(l.prompt), "Pads play sliced Rhodes chops! PLAY for drums, Wheel = 4/8.");
+        str_copy(l.why, sizeof(l.why),
+                 "Sampling changed music forever by slicing a recorded loop across pads and replaying the slices in a brand-new order, called flipping. Each pad chokes the previous chop cleanly (Mute Group) so chords never muddy together. Press PLAY for drums and try flipping Pads 1, 1, 3, 2!");
+        l.widget = WidgetKind::PadLab;
+        l.pad_lab_sub = PadLabSub::ChopFlip;
+        l.default_bpm = 90.0f;
+        l.chrome.top_badges = kTopTitle | kTopTransport | kTopBpm;
+        l.chrome.enabled_buttons = kTransportButtons;
+        set_softkeys(l.chrome, "B1: Topics", "B2: Demo Flip", "B3: Next >");
+        l.goal.kind = GoalKind::TapPads;
+        l.goal.min_hits = 4;
+        l.lab_pad_count = 8;
+        for (int i = 0; i < 8; ++i) {
+            l.lab_pads[i] = static_cast<uint8_t>(i);
+            snprintf(l.lab_captions[i], sizeof(l.lab_captions[i]), "Chop %d", i + 1);
+        }
+    }
+
+    {
+        LessonSpec& l = out.lessons[16];
+        str_copy(l.id, sizeof(l.id), "u4-03-pitch-sync");
+        l.unit_idx = 3;
+        str_copy(l.code, sizeof(l.code), "4.3");
+        str_copy(l.title, sizeof(l.title), "Pitch & Tempo Sync");
+        str_copy(l.prompt, sizeof(l.prompt), "Turn K1 Tune until the 90 BPM loop locks to 102 BPM drums!");
+        str_copy(l.why, sizeof(l.why),
+                 "Classic MPCs match a sample's tempo to your beat just like a vinyl turntable: pitching a loop up makes it play faster and shorter; pitching down makes it slower and deeper. Turn Knob 1 Tune until the orange sample bar aligns cleanly with the green 102 BPM target (around +2.2 semitones).");
+        l.widget = WidgetKind::SoundShaper;
+        l.shaper_viz = ShaperViz::PitchSync;
+        l.default_bpm = 102.0f;
+        l.chrome.top_badges = kTopTitle | kTopTransport | kTopBpm;
+        l.chrome.enabled_buttons = kTransportButtons;
+        add_knob(l.chrome, KnobParam::PadTune, "Loop Tune");
+        set_softkeys(l.chrome, "B1: Topics", "B2: Snap Lock", "B3: Next >");
+        l.goal.kind = GoalKind::MoveParam;
+        l.goal.min_delta = 0.06f;
+        l.shaper_init_p1 = 0.50f; // 0.0 st (90 BPM raw loop -> drifts at 102 BPM until tuned +2.2 st!)
+        add_shaper_preset(l, "Original (0.0st)",   0.50f, 0.0f);
+        add_shaper_preset(l, "Locked (+2.2st)",    (2.2f + 12.0f) / 24.0f, 0.0f);
+        add_shaper_preset(l, "Chipmunk (+5.0st)",  (5.0f + 12.0f) / 24.0f, 0.0f);
+        add_shaper_preset(l, "Deep Chop (-3.0st)", (-3.0f + 12.0f) / 24.0f, 0.0f);
+    }
+
+    // -------------------------------------------------------------------------
+    // UNIT 5: SONG STRUCTURE & DROPS (Lessons 17..18 -> 5.1..5.2)
+    // -------------------------------------------------------------------------
+    {
+        LessonSpec& l = out.lessons[17];
+        str_copy(l.id, sizeof(l.id), "u5-01-sequences-ab");
+        l.unit_idx = 4;
+        str_copy(l.code, sizeof(l.code), "5.1");
+        str_copy(l.title, sizeof(l.title), "Sequences A & B");
+        str_copy(l.prompt, sizeof(l.prompt), "Pads 1-4 pick sections (Intro/A/Drop/B). Pads 5-8 mute tracks!");
+        str_copy(l.why, sizeof(l.why),
+                 "To turn a 2-bar loop into a real song, use subtractive arrangement: build your biggest section first, then remove layers for the Intro and Drop! Tap Pads 1 to 4 to jump between sections, Pads 5 to 8 to mute/unmute tracks inside a section, or press B2 to build a fresh Chorus lift.");
+        l.widget = WidgetKind::ArrangeSlots;
+        l.arrange_mode = 0;
+        l.default_bpm = 92.0f;
+        l.chrome.top_badges = kTopTitle | kTopTransport | kTopBpm;
+        l.chrome.enabled_buttons = kTransportButtons;
+        set_softkeys(l.chrome, "B1: Topics", "B2: Build Lift", "B3: Next >");
+        l.goal.kind = GoalKind::ArrangeDrop;
+        l.goal.min_hits = 2;
+    }
+
+    {
+        LessonSpec& l = out.lessons[18];
+        str_copy(l.id, sizeof(l.id), "u5-02-perf-drop");
+        l.unit_idx = 4;
+        str_copy(l.code, sizeof(l.code), "5.2");
+        str_copy(l.title, sizeof(l.title), "Performance Drop");
+        str_copy(l.prompt, sizeof(l.prompt), "1. Mute Drums (P1)  2. Sweep K1 Filter  3. Unmute P1 to Drop!");
+        str_copy(l.why, sizeof(l.why),
+                 "Live MPC beat sets create huge energy without touching a computer: mute the Drums with Pad 1 to strip the tension down to chords, sweep K1 Cutoff down and K2 Echo up to build suspense, then punch Pad 1 back in on Beat 1 for the drop!");
+        l.widget = WidgetKind::ArrangeSlots;
+        l.arrange_mode = 1;
+        l.default_bpm = 94.0f;
+        l.chrome.top_badges = kTopTitle | kTopTransport | kTopBpm;
+        l.chrome.enabled_buttons = kTransportButtons | btn_bit(Button::Mute);
+        add_knob(l.chrome, KnobParam::MasterLpf,   "Filter");
+        add_knob(l.chrome, KnobParam::MasterDelay, "Echo");
+        set_softkeys(l.chrome, "B1: Topics", "B2: Reset FX", "B3: Studio >");
+        l.goal.kind = GoalKind::ArrangeDrop;
+        l.goal.min_hits = 3;
+    }
+
+    // -------------------------------------------------------------------------
+    // UNIT 6: OPEN MPC PLAYGROUND (Lesson 19 -> FREE -> index 18? Wait: count=20!)
+    // -------------------------------------------------------------------------
+    out.lesson_count = 20;
+    {
+        LessonSpec& l = out.lessons[19];
+        str_copy(l.id, sizeof(l.id), "mpc-playground");
+        l.unit_idx = 5;
         str_copy(l.code, sizeof(l.code), "FREE");
         str_copy(l.title, sizeof(l.title), "MPC Playground");
-        str_copy(l.prompt, sizeof(l.prompt), "Full 4-track MPC studio: SEQ, SAMPLE, MUTE & SHIFT+P14.");
+        str_copy(l.prompt, sizeof(l.prompt), "Full 4-track MPC 1.4 studio: SEQ, SAMPLE, MUTE, FX, 16LVL, CHOP.");
         str_copy(l.why, sizeof(l.why),
-                 "Everything you learned works together here. All 16 pads, 4 tracks (Drums, Chords, Bass, Perc), live SEQ REC, Step Cursor ERASE (-/+), SHIFT+P14 Time Correct Swing, SAMPLE waveform trim, MUTE performance, and SHIFT+P16 Settings are unlocked. Press B1 anytime to jump back to lessons.");
+                 "Everything you learned works together here. All 16 pads, 4 tracks (Drums, Chords, Bass, Perc), 4 Sequences (A-D via SEQ), live SEQ REC, Step Cursor ERASE (-/+), SHIFT+P14 Time Correct Swing, SAMPLE trim, MUTE deck, KNOB FX curve, 16 LEVELS scale mode, CHOP slicer, and WAV export in Settings!");
         l.widget = WidgetKind::Playground;
         l.default_bpm = 90.0f;
-        l.carry_pattern = true;
-        l.enable_chord_bed = false; // Every note in Playground is visibly drawn in the 4 tracks!
+        l.carry_pattern = false; // Playground owns its dedicated persistent project buffer!
+        l.enable_chord_bed = false;
         l.chrome.top_badges = kTopTitle | kTopTransport | kTopBpm | kTopQuantize | kTopSwing;
         l.chrome.enabled_buttons = kTransportButtons |
                                    btn_bit(Button::SeqRecord) | btn_bit(Button::Erase) |
                                    btn_bit(Button::Minus) | btn_bit(Button::Plus) |
                                    btn_bit(Button::TapTempo) | btn_bit(Button::Seq) |
                                    btn_bit(Button::Sample) | btn_bit(Button::Mute) |
-                                   btn_bit(Button::PadBank);
+                                   btn_bit(Button::KnobFx) | btn_bit(Button::SixteenLevels) |
+                                   btn_bit(Button::Chop) | btn_bit(Button::PadBank);
         add_knob(l.chrome, KnobParam::Quantize,  "Snap");
         add_knob(l.chrome, KnobParam::MasterLpf, "Filter");
         add_knob(l.chrome, KnobParam::Swing,     "Swing");
         set_softkeys(l.chrome, "B1: Topics", "B2: Preset", "B3: Groove");
         l.goal.kind = GoalKind::None;
     }
+}
+
+bool load_course_json_file(const char* json_path, CourseData& out) {
+    if (!json_path || !json_path[0]) return false;
+    FILE* f = fopen(json_path, "rb");
+    if (!f) return false;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return false; }
+    long sz = ftell(f);
+    if (sz <= 2 || sz > 512L * 1024L) { fclose(f); return false; }
+    rewind(f);
+    std::string buf(static_cast<size_t>(sz), '\0');
+    size_t rd = fread(&buf[0], 1, buf.size(), f);
+    fclose(f);
+    if (rd != buf.size()) return false;
+
+    JsonVal root;
+    if (!parse_json(buf.data(), buf.size(), root) || !root.is_obj()) return false;
+
+    // Heap-allocate CourseData (~48 KB) to keep embedded ARM stacks lean
+    std::unique_ptr<CourseData> parsed_ptr(new CourseData());
+    CourseData& parsed = *parsed_ptr;
+    load_builtin_course(parsed);
+
+    const char* id = root.get_str("id", "");
+    const char* title = root.get_str("title", "");
+    const char* author = root.get_str("author", "");
+    if (id[0]) str_copy(parsed.id, sizeof(parsed.id), id);
+    if (title[0]) str_copy(parsed.title, sizeof(parsed.title), title);
+    if (author[0]) str_copy(parsed.author, sizeof(parsed.author), author);
+
+    if (const JsonVal* kit = root.get("kit"); kit && kit->is_arr()) {
+        for (const auto& kv : kit->arr) {
+            if (!kv.is_obj()) continue;
+            int slot = kv.get_int("slot", -1);
+            if (slot < 0 || slot >= kTotalSlots) continue;
+            // Copy fallback strings BEFORE set_pad() zeroes the destination struct (fixes P1 #4 aliasing!)
+            char fb_name[16];
+            char fb_sample[96];
+            str_copy(fb_name, sizeof(fb_name), parsed.kit[slot].name);
+            str_copy(fb_sample, sizeof(fb_sample), parsed.kit[slot].sample_path);
+            set_pad(parsed.kit[slot],
+                    kv.get_str("name", fb_name),
+                    kv.get_str("sample", fb_sample),
+                    clampf(static_cast<float>(kv.get_num("level", 0.85)), 0.05f, 1.15f),
+                    clampf(static_cast<float>(kv.get_num("pan", 0.0)), -1.0f, 1.0f),
+                    static_cast<int8_t>(clampi(kv.get_int("mute_group", -1), -1, 8)),
+                    static_cast<uint8_t>(clampi(kv.get_int("track", 0), 0, kNumTracks - 1)));
+        }
+    }
+
+    if (const JsonVal* units = root.get("units"); units && units->is_arr() && !units->arr.empty()) {
+        parsed.unit_count = 0;
+        for (const auto& uv : units->arr) {
+            if (!uv.is_obj() || parsed.unit_count >= kMaxUnits) break;
+            UnitDef& u = parsed.units[parsed.unit_count++];
+            str_copy(u.title, sizeof(u.title), uv.get_str("title", "Unit"));
+            str_copy(u.subtitle, sizeof(u.subtitle), uv.get_str("subtitle", ""));
+        }
+    }
+
+    if (const JsonVal* lessons = root.get("lessons"); lessons && lessons->is_arr() && !lessons->arr.empty()) {
+        parsed.lesson_count = 0;
+        for (const auto& lv : lessons->arr) {
+            if (!lv.is_obj() || parsed.lesson_count >= kMaxLessons) break;
+            LessonSpec& l = parsed.lessons[parsed.lesson_count++];
+            memset(&l, 0, sizeof(l));
+            str_copy(l.id, sizeof(l.id), lv.get_str("id", "lesson"));
+            l.unit_idx = static_cast<uint8_t>(clampi(lv.get_int("unit", 0), 0,
+                                                     parsed.unit_count > 0 ? parsed.unit_count - 1 : 0));
+            str_copy(l.code, sizeof(l.code), lv.get_str("code", "1.1"));
+            str_copy(l.title, sizeof(l.title), lv.get_str("title", "Lesson"));
+            str_copy(l.prompt, sizeof(l.prompt), lv.get_str("prompt", ""));
+            str_copy(l.why, sizeof(l.why), lv.get_str("why", ""));
+
+            l.widget = parse_widget_kind(lv.get_str("widget", "PadLab"));
+            l.pad_lab_sub = parse_pad_lab_sub(lv.get_str("pad_lab_sub", "MeetSounds"));
+            l.shaper_viz = parse_shaper_viz(lv.get_str("shaper_viz", "TempoGauge"));
+            l.default_bpm = clampf(static_cast<float>(lv.get_num("bpm", 90.0)), 60.0f, 190.0f);
+            l.carry_pattern = lv.get_bool("carry_pattern", false);
+            l.enable_chord_bed = lv.get_bool("enable_chord_bed", false);
+            l.enable_synth_loop = lv.get_bool("enable_synth_loop", false);
+            l.bass_follow_chords = lv.get_bool("bass_follow_chords", false);
+            l.quiz_round_count = static_cast<uint8_t>(clampi(lv.get_int("quiz_rounds", 3), 1, 5));
+            l.arrange_mode = static_cast<uint8_t>(clampi(lv.get_int("arrange_mode", 0), 0, 1));
+
+            // Chrome
+            if (const JsonVal* ch = lv.get("chrome"); ch && ch->is_obj()) {
+                l.chrome.top_badges = parse_top_badges(ch->get("top_badges"));
+                l.chrome.enabled_buttons = parse_buttons_mask(ch->get("buttons"), l.widget);
+                if (const JsonVal* knobs = ch->get("knobs"); knobs && knobs->is_arr()) {
+                    for (const auto& kb : knobs->arr) {
+                        if (!kb.is_obj()) continue;
+                        add_knob(l.chrome, parse_knob_param(kb.get_str("param", "None")), kb.get_str("label", ""));
+                    }
+                }
+                if (const JsonVal* sk = ch->get("softkeys"); sk && sk->is_arr() && sk->arr.size() >= 3) {
+                    set_softkeys(l.chrome,
+                                 sk->arr[0].is_str() ? sk->arr[0].str.c_str() : "B1: Topics",
+                                 sk->arr[1].is_str() ? sk->arr[1].str.c_str() : "B2: Example",
+                                 sk->arr[2].is_str() ? sk->arr[2].str.c_str() : "B3: Next >");
+                } else {
+                    set_softkeys(l.chrome, "B1: Topics", "B2: Example", "B3: Next >");
+                }
+            } else {
+                l.chrome.top_badges = kTopTitle | kTopTransport;
+                l.chrome.enabled_buttons = parse_buttons_mask(nullptr, l.widget);
+                set_softkeys(l.chrome, "B1: Topics", "B2: Example", "B3: Next >");
+            }
+
+            // Goal
+            if (const JsonVal* g = lv.get("goal"); g && g->is_obj()) {
+                l.goal.kind = parse_goal_kind(g->get_str("kind", "None"));
+                l.goal.target_mask = static_cast<uint16_t>(g->get_int("target_mask", 0) & 0xFFFF);
+                l.goal.target_lane = static_cast<uint8_t>(clampi(g->get_int("target_lane", 0), 0, kMaxStepLanes - 1));
+                l.goal.min_hits = static_cast<uint8_t>(clampi(g->get_int("min_hits", 0), 0, 32));
+                l.goal.min_delta = clampf(static_cast<float>(g->get_num("min_delta", 0.0)), 0.0f, 1.0f);
+            }
+
+            // PadLab pads
+            if (const JsonVal* lp = lv.get("lab_pads"); lp && lp->is_arr()) {
+                l.lab_pad_count = 0;
+                for (const auto& pv : lp->arr) {
+                    if (!pv.is_obj() || l.lab_pad_count >= 8) break;
+                    int idx = l.lab_pad_count++;
+                    l.lab_pads[idx] = static_cast<uint8_t>(clampi(pv.get_int("slot", idx), 0, kTotalSlots - 1));
+                    str_copy(l.lab_captions[idx], sizeof(l.lab_captions[idx]), pv.get_str("caption", ""));
+                }
+            }
+
+            // StepGrid
+            l.grid_subdivision = static_cast<uint8_t>(clampi(lv.get_int("subdivision", 4), 4, 16));
+            l.grid_initial_lane = static_cast<uint8_t>(clampi(lv.get_int("initial_lane", 0), 0, kMaxStepLanes - 1));
+            l.grid_show_swing = lv.get_bool("show_swing", false);
+            if (const JsonVal* lanes = lv.get("lanes"); lanes && lanes->is_arr()) {
+                l.grid_lane_count = 0;
+                for (const auto& lnv : lanes->arr) {
+                    if (!lnv.is_obj() || l.grid_lane_count >= kMaxStepLanes) break;
+                    int idx = l.grid_lane_count++;
+                    set_lane(l, idx,
+                             static_cast<uint8_t>(clampi(lnv.get_int("slot", idx), 0, kNumPads - 1)),
+                             static_cast<uint8_t>(clampi(lnv.get_int("color", idx), 0, 3)),
+                             lnv.get_str("name", "Drum"),
+                             lnv.get_str("starter", "................"));
+                }
+            }
+            if (const JsonVal* presets = lv.get("presets"); presets && presets->is_arr()) {
+                for (const auto& prv : presets->arr) {
+                    if (!prv.is_obj() || l.preset_count >= kMaxPresets) break;
+                    const JsonVal* pats = prv.get("patterns");
+                    const char* p0 = (pats && pats->is_arr() && pats->arr.size() > 0 && pats->arr[0].is_str()) ? pats->arr[0].str.c_str() : nullptr;
+                    const char* p1 = (pats && pats->is_arr() && pats->arr.size() > 1 && pats->arr[1].is_str()) ? pats->arr[1].str.c_str() : nullptr;
+                    const char* p2 = (pats && pats->is_arr() && pats->arr.size() > 2 && pats->arr[2].is_str()) ? pats->arr[2].str.c_str() : nullptr;
+                    const char* p3 = (pats && pats->is_arr() && pats->arr.size() > 3 && pats->arr[3].is_str()) ? pats->arr[3].str.c_str() : nullptr;
+                    add_preset(l, prv.get_str("name", "Preset"), static_cast<float>(prv.get_num("bpm", 0.0)), p0, p1, p2, p3);
+                }
+            }
+
+            // SoundShaper
+            l.shaper_init_p1 = clampf(static_cast<float>(lv.get_num("init_p1", 0.5)), 0.0f, 1.0f);
+            l.shaper_init_p2 = clampf(static_cast<float>(lv.get_num("init_p2", 0.0)), 0.0f, 1.0f);
+            if (const JsonVal* sp = lv.get("shaper_presets"); sp && sp->is_arr()) {
+                for (const auto& spv : sp->arr) {
+                    if (!spv.is_obj() || l.shaper_preset_count >= 4) break;
+                    add_shaper_preset(l, spv.get_str("name", "Preset"),
+                                      clampf(static_cast<float>(spv.get_num("p1", 0.5)), 0.0f, 1.0f),
+                                      clampf(static_cast<float>(spv.get_num("p2", 0.0)), 0.0f, 1.0f));
+                }
+            }
+        }
+    }
+
+    if (parsed.lesson_count == 0) return false;
+    out = parsed;
+    return true;
+}
+
+int scan_course_packs(const char* courses_dir, CoursePackInfo* out, int max_out) {
+    if (!courses_dir || !courses_dir[0] || !out || max_out <= 0) return 0;
+    DIR* d = opendir(courses_dir);
+    if (!d) return 0;
+    int cnt = 0;
+    struct dirent* ent;
+    while ((ent = readdir(d)) != nullptr && cnt < max_out) {
+        if (ent->d_name[0] == '.') continue;
+        char full[256];
+        snprintf(full, sizeof(full), "%s/%s", courses_dir, ent->d_name);
+        struct stat st = {};
+        if (stat(full, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+
+        char cj[300], smp[300];
+        snprintf(cj, sizeof(cj), "%s/course.json", full);
+        snprintf(smp, sizeof(smp), "%s/samples", full);
+        struct stat st_c = {}, st_s = {};
+        bool has_json = (stat(cj, &st_c) == 0 && S_ISREG(st_c.st_mode));
+        bool has_smp = (stat(smp, &st_s) == 0 && S_ISDIR(st_s.st_mode));
+        if (!has_json && !has_smp) continue;
+
+        CoursePackInfo& info = out[cnt++];
+        memset(&info, 0, sizeof(info));
+        str_copy(info.id, sizeof(info.id), ent->d_name);
+        str_copy(info.title, sizeof(info.title), ent->d_name);
+        str_copy(info.dir, sizeof(info.dir), full);
+
+        // Quick peek at title inside course.json if present
+        if (has_json) {
+            FILE* jf = fopen(cj, "rb");
+            if (jf) {
+                char head[512] = {};
+                size_t rd = fread(head, 1, sizeof(head) - 1, jf);
+                fclose(jf);
+                const char* tp = (rd > 0) ? strstr(head, "\"title\"") : nullptr;
+                if (tp) {
+                    tp = strchr(tp + 7, '"');
+                    if (tp) {
+                        ++tp;
+                        const char* te = strchr(tp, '"');
+                        if (te && te > tp) {
+                            size_t tl = static_cast<size_t>(te - tp);
+                            if (tl >= sizeof(info.title)) tl = sizeof(info.title) - 1;
+                            memcpy(info.title, tp, tl);
+                            info.title[tl] = '\0';
+                        }
+                    }
+                }
+            }
+        }
+    }
+    closedir(d);
+
+    // Deterministic alphabetical sort by id
+    for (int i = 0; i < cnt; ++i) {
+        for (int j = i + 1; j < cnt; ++j) {
+            if (strcmp(out[j].id, out[i].id) < 0) {
+                CoursePackInfo tmp = out[i];
+                out[i] = out[j];
+                out[j] = tmp;
+            }
+        }
+    }
+    return cnt;
 }
 
 bool load_provenance_csv(const char* csv_path, CourseData& out) {
@@ -515,23 +1079,8 @@ int load_course_samples(const CourseData& course, const char* base_dir, SampleSt
     return loaded;
 }
 
-namespace {
-
-bool find_json_int(const char* json, const char* key, int& out_val) {
-    char pat[48];
-    snprintf(pat, sizeof(pat), "\"%s\"", key);
-    const char* p = strstr(json, pat);
-    if (!p) return false;
-    p += strlen(pat);
-    while (*p == ' ' || *p == '\t' || *p == ':') ++p;
-    if (*p != '-' && (*p < '0' || *p > '9')) return false;
-    out_val = atoi(p);
-    return true;
-}
-
-} // namespace
-
 bool parse_profile_json(const char* json, size_t len, UserProfile& out) {
+    memset(&out, 0, sizeof(out));
     out.theme = static_cast<uint8_t>(UiTheme::StudioSlate);
     out.layout = 0;
     out.free_studio = 0;
@@ -540,29 +1089,49 @@ bool parse_profile_json(const char* json, size_t len, UserProfile& out) {
     out.intro_dismissed = 0;
     out.completed_mask = 0;
     out.last_lesson = 0;
+    str_copy(out.active_course, sizeof(out.active_course), "01-mpc-fundamentals");
     if (!json || len < 2) return false;
 
-    std::string s(json, len);
-    int v = 0;
-    if (find_json_int(s.c_str(), "theme", v)) out.theme = static_cast<uint8_t>(clampi(v, 0, 1));
-    if (find_json_int(s.c_str(), "layout", v)) out.layout = static_cast<uint8_t>(clampi(v, 0, 1));
-    if (find_json_int(s.c_str(), "free_studio", v)) out.free_studio = (v != 0) ? 1 : 0;
-    if (find_json_int(s.c_str(), "metronome_on", v)) out.metronome_on = (v != 0) ? 1 : 0;
-    if (find_json_int(s.c_str(), "font_size", v)) out.font_size = static_cast<uint8_t>(clampi(v, 0, 2));
-    if (find_json_int(s.c_str(), "intro_dismissed", v)) out.intro_dismissed = (v != 0) ? 1 : 0;
-    if (find_json_int(s.c_str(), "completed_mask", v)) out.completed_mask = static_cast<uint16_t>(v & 0xFFFF);
-    else if (find_json_int(s.c_str(), "mastered_mask", v)) out.completed_mask = static_cast<uint16_t>(v & 0xFFFF);
-    if (find_json_int(s.c_str(), "last_lesson", v)) out.last_lesson = static_cast<uint8_t>(clampi(v, 0, kMaxLessons - 1));
+    JsonVal root;
+    if (!parse_json(json, len, root) || !root.is_obj()) return false;
+    out.theme = static_cast<uint8_t>(clampi(root.get_int("theme", 1), 0, 1));
+    out.layout = static_cast<uint8_t>(clampi(root.get_int("layout", 0), 0, 1));
+    out.free_studio = root.get_int("free_studio", 0) ? 1 : 0;
+    out.metronome_on = root.get_int("metronome_on", 1) ? 1 : 0;
+    out.font_size = static_cast<uint8_t>(clampi(root.get_int("font_size", 1), 0, 2));
+    out.intro_dismissed = root.get_int("intro_dismissed", 0) ? 1 : 0;
+    if (const JsonVal* cm = root.get("completed_mask"); cm && cm->is_num() && isfinite(cm->num) && cm->num >= 0.0 && cm->num <= 4294967295.0) {
+        out.completed_mask = static_cast<uint32_t>(cm->num);
+    } else if (const JsonVal* mm = root.get("mastered_mask"); mm && mm->is_num() && isfinite(mm->num) && mm->num >= 0.0 && mm->num <= 4294967295.0) {
+        out.completed_mask = static_cast<uint32_t>(mm->num);
+    }
+    out.last_lesson = static_cast<uint8_t>(clampi(root.get_int("last_lesson", 0), 0, kMaxLessons - 1));
+    const char* ac = root.get_str("active_course", "");
+    if (ac[0]) str_copy(out.active_course, sizeof(out.active_course), ac);
     return true;
 }
 
 size_t serialize_profile_json(const UserProfile& p, char* out, size_t cap) {
     if (!out || cap == 0) return 0;
+    char safe_ac[32];
+    size_t j = 0;
+    const char* src = p.active_course[0] ? p.active_course : "01-mpc-fundamentals";
+    for (size_t i = 0; src[i] && j + 1 < sizeof(safe_ac); ++i) {
+        char c = src[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_') {
+            safe_ac[j++] = c;
+        }
+    }
+    safe_ac[j] = '\0';
+    if (!safe_ac[0]) str_copy(safe_ac, sizeof(safe_ac), "01-mpc-fundamentals");
     int n = snprintf(out, cap,
                      "{\"theme\":%u,\"layout\":%u,\"free_studio\":%u,\"metronome_on\":%u,"
-                     "\"font_size\":%u,\"intro_dismissed\":%u,\"completed_mask\":%u,\"last_lesson\":%u}\n",
+                     "\"font_size\":%u,\"intro_dismissed\":%u,\"completed_mask\":%u,"
+                     "\"last_lesson\":%u,\"active_course\":\"%s\"}\n",
                      p.theme, p.layout, p.free_studio, p.metronome_on,
-                     p.font_size, p.intro_dismissed, p.completed_mask, p.last_lesson);
+                     p.font_size, p.intro_dismissed, p.completed_mask,
+                     p.last_lesson, safe_ac);
     return (n > 0 && static_cast<size_t>(n) < cap) ? static_cast<size_t>(n) : 0;
 }
 
@@ -581,31 +1150,80 @@ struct ProjectHeader {
 
 bool save_project_file(const char* path, float bpm, float swing_pct, uint8_t quant_strength,
                        const SequenceData seqs[kNumSequences], const PadParams pads[kNumPads]) {
-    FILE* f = fopen(path, "wb");
+    if (!path || !path[0]) return false;
+    char tmp[1024];
+    int tn = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    if (tn <= 0 || static_cast<size_t>(tn) >= sizeof(tmp)) return false;
+
+    FILE* f = fopen(tmp, "wb");
     if (!f) return false;
     ProjectHeader hdr = {{'M', 'P', 'M', '1'}, 1u, bpm, swing_pct, quant_strength, {0, 0, 0}};
     bool ok = (fwrite(&hdr, sizeof(hdr), 1, f) == 1) &&
               (fwrite(seqs, sizeof(SequenceData), kNumSequences, f) == kNumSequences) &&
-              (fwrite(pads, sizeof(PadParams), kNumPads, f) == kNumPads);
-    fclose(f);
-    return ok;
+              (fwrite(pads, sizeof(PadParams), kNumPads, f) == kNumPads) &&
+              (fflush(f) == 0) &&
+              (fsync(fileno(f)) == 0);
+    bool cl = (fclose(f) == 0);
+    if (!ok || !cl) {
+        unlink(tmp);
+        return false;
+    }
+    if (rename(tmp, path) != 0) {
+        unlink(tmp);
+        return false;
+    }
+    return true;
 }
 
 bool load_project_file(const char* path, float& bpm, float& swing_pct, uint8_t& quant_strength,
                        SequenceData seqs[kNumSequences], PadParams pads[kNumPads]) {
+    if (!path || !path[0]) return false;
     FILE* f = fopen(path, "rb");
     if (!f) return false;
     ProjectHeader hdr = {};
+    SequenceData tmp_seqs[kNumSequences];
+    PadParams tmp_pads[kNumPads];
     bool ok = (fread(&hdr, sizeof(hdr), 1, f) == 1) &&
               (memcmp(hdr.magic, "MPM1", 4) == 0) &&
               (hdr.version == 1u) &&
-              (fread(seqs, sizeof(SequenceData), kNumSequences, f) == kNumSequences) &&
-              (fread(pads, sizeof(PadParams), kNumPads, f) == kNumPads);
+              (fread(tmp_seqs, sizeof(SequenceData), kNumSequences, f) == kNumSequences) &&
+              (fread(tmp_pads, sizeof(PadParams), kNumPads, f) == kNumPads);
     fclose(f);
     if (!ok) return false;
-    bpm = clampf(hdr.bpm, 40.0f, 220.0f);
-    swing_pct = clampf(hdr.swing_pct, 50.0f, 70.0f);
+
+    bpm = clampf(hdr.bpm, 60.0f, 190.0f);
+    swing_pct = clampf(hdr.swing_pct, 50.0f, 68.0f);
     quant_strength = static_cast<uint8_t>(clampi(hdr.quant_strength, 0, 2));
+
+    // Sanitize all loaded sequence & pad values so corrupt SD files can never propagate NaN or OOB!
+    for (int i = 0; i < kNumSequences; ++i) {
+        if (tmp_seqs[i].step_count != 16 && tmp_seqs[i].step_count != 32 && tmp_seqs[i].step_count != 64) {
+            tmp_seqs[i].step_count = kSeqSteps2Bar;
+        }
+        for (int tr = 0; tr < kNumTracks; ++tr) {
+            for (int st = 0; st < kSeqMaxSteps; ++st) {
+                StepCell& c = tmp_seqs[i].tracks[tr][st];
+                if (c.vel > 127) c.vel = 127;
+                c.micro_ms = static_cast<int8_t>(clampi(c.micro_ms, -45, 45));
+            }
+        }
+        seqs[i] = tmp_seqs[i];
+    }
+    for (int p = 0; p < kNumPads; ++p) {
+        PadParams& pp = tmp_pads[p];
+        pp.name[sizeof(pp.name) - 1] = '\0';
+        pp.sample_path[sizeof(pp.sample_path) - 1] = '\0';
+        pp.tune_semi = clampf(pp.tune_semi, -24.0f, 24.0f);
+        pp.attack_ms = clampf(pp.attack_ms, 0.0f, 120.0f);
+        pp.decay_ms = clampf(pp.decay_ms, 0.0f, 4000.0f);
+        pp.lpf_norm = clampf(pp.lpf_norm, 0.0f, 1.0f);
+        pp.hpf_norm = clampf(pp.hpf_norm, 0.0f, 1.0f);
+        pp.level = clampf(pp.level, 0.05f, 1.2f);
+        pp.pan = clampf(pp.pan, -1.0f, 1.0f);
+        pp.mute_group = static_cast<int8_t>(clampi(pp.mute_group, -1, 8));
+        pp.track_idx = static_cast<uint8_t>(pp.track_idx % kNumTracks);
+        pads[p] = pp;
+    }
     return true;
 }
 
@@ -639,14 +1257,17 @@ bool write_wav_file_stereo(const char* path, const float* l, const float* r, uin
         uint32_t n = frames - pos;
         if (n > 512) n = 512;
         for (uint32_t i = 0; i < n; ++i) {
-            chunk[i * 2 + 0] = static_cast<int16_t>(clampf(l[pos + i], -1.0f, 1.0f) * 32767.0f);
-            chunk[i * 2 + 1] = static_cast<int16_t>(clampf(r[pos + i], -1.0f, 1.0f) * 32767.0f);
+            float vl = isfinite(l[pos + i]) ? clampf(l[pos + i], -1.0f, 1.0f) : 0.0f;
+            float vr = isfinite(r[pos + i]) ? clampf(r[pos + i], -1.0f, 1.0f) : 0.0f;
+            chunk[i * 2 + 0] = static_cast<int16_t>(vl * 32767.0f);
+            chunk[i * 2 + 1] = static_cast<int16_t>(vr * 32767.0f);
         }
         ok = (fwrite(chunk, sizeof(int16_t), n * 2u, f) == n * 2u);
         pos += n;
     }
-    fclose(f);
-    return ok;
+    if (ok) ok = (fflush(f) == 0) && (fsync(fileno(f)) == 0);
+    bool cl = (fclose(f) == 0);
+    return ok && cl;
 }
 
 } // namespace mm

@@ -12,6 +12,7 @@ constexpr float kPi = 3.14159265358979323846f;
 constexpr float kTwoPi = 6.28318530717958647692f;
 
 inline float clampf(float v, float lo, float hi) {
+    if (!isfinite(v)) return lo;
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
@@ -21,6 +22,10 @@ inline int clampi(int v, int lo, int hi) {
 
 inline float fabsf_mm(float x) {
     return x < 0.0f ? -x : x;
+}
+
+inline float flush_denorm(float x) {
+    return (fabsf_mm(x) < 1e-20f) ? 0.0f : x;
 }
 
 inline float semitones_to_rate(float semi) {

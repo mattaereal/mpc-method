@@ -1,15 +1,27 @@
 // SPDX-License-Identifier: MIT
-// Full progressive 4-track Akai MPC Playground widget:
-// Plain-English track labels (Drums / Chords / Bass / Perc), Step Cursor ERASE,
-// SHIFT+P14 Time Correct Swing, SAMPLE 2-page waveform editor, and MUTE performance console.
+// Full progressive 4-track Akai MPC 1.4.0.8 Playground widget:
+//   - SEQ (Seq A/B/C/D switcher + 4-track pattern + pocket meter + Step Cursor ERASE)
+//   - SHIFT+P14 Time Correct (Quantize, Micro-Shift, MPC 16th Swing)
+//   - SAMPLE (2-page 3-knob waveform trim + Auto-Zero + Tune/Atk/Dec/Lvl)
+//   - MUTE (4-tile track performance deck, zero ghost Pad 5!)
+//   - KNOB FX (Live studio SVF Filter + Resonance + Echo/Reverb curve)
+//   - 16 LEVELS (D Minor Scale pitched 16-pad instrument for selected_pad_)
+//   - CHOP (8-slice Soul Loop waveform slicer)
 #include "widgets.h"
 #include "studio.h"
 
+#include <math.h>
 #include <stdio.h>
 
 namespace mm {
 
 namespace {
+
+// 16-pad D Minor Scale semitone map for 16 LEVELS (2+ octaves, roots at P1, P8, P15!)
+constexpr int8_t kScale16Semis[16] = {
+    -12, -10, -9, -7, -5, -4, -2, 0,
+      2,   3,  5,  7,  8, 10, 12, 14
+};
 
 void place_step_cell(SequenceData& seq, int tr, int step, uint8_t slot, uint8_t vel) {
     if (tr < 0 || tr >= kNumTracks || step < 0 || step >= kSeqMaxSteps) return;
@@ -25,33 +37,31 @@ const char* load_playground_preset(Studio& s, int idx) {
     seq.step_count = kSeqSteps2Bar;
 
     switch (idx & 3) {
-        case 0: // Neo-Soul 90: ALL 4 tracks visibly populated (Drums, Rhodes Chords, 808 Bass, Shaker!)
+        case 0:
             s.set_bpm(90.0f);
             s.set_swing_pct(56.0f);
-            s.apply_ascii_lane(0, "x.......x.x....."); // Kick
-            s.apply_ascii_lane(1, "....x.......x..."); // Snare
-            s.apply_ascii_lane(2, "x.o.x.o.x.o.x.o."); // Closed Hat
-            s.apply_ascii_lane(9, "..o...o...o...o."); // Soft Shaker (Track 3 Perc)
-            // Visible 2-bar Rhodes progression right in Track 1 (Chords): Dm9 -> G13 -> Cmaj9 -> A7alt!
+            s.apply_ascii_lane(0, "x.......x.x.....");
+            s.apply_ascii_lane(1, "....x.......x...");
+            s.apply_ascii_lane(2, "x.o.x.o.x.o.x.o.");
+            s.apply_ascii_lane(9, "..o...o...o...o.");
             place_step_cell(seq, 1, 0,  12, 108);
             place_step_cell(seq, 1, 6,  12, 74);
             place_step_cell(seq, 1, 8,  13, 104);
             place_step_cell(seq, 1, 16, 14, 108);
             place_step_cell(seq, 1, 22, 14, 74);
             place_step_cell(seq, 1, 24, 15, 102);
-            // Visible 808 Sub foundation in Track 2 (Bass)!
             place_step_cell(seq, 2, 0,  4, 104);
             place_step_cell(seq, 2, 8,  4, 96);
             place_step_cell(seq, 2, 16, 4, 104);
             place_step_cell(seq, 2, 24, 4, 94);
             return "Preset: Neo-Soul 90 (4 Tracks)";
-        case 1: // House 122: 4-on-floor + offbeat hats + Rhodes chord stabs + Ride
+        case 1:
             s.set_bpm(122.0f);
             s.set_swing_pct(52.0f);
-            s.apply_ascii_lane(0, "x...x...x...x..."); // 4-on-floor Kick
-            s.apply_ascii_lane(5, "....x.......x..."); // Room Clap
-            s.apply_ascii_lane(6, "..o...o...o...o."); // Offbeat Open Hat
-            s.apply_ascii_lane(11, "x...x...x...x..."); // Jazz Ride (Track 3 Perc)
+            s.apply_ascii_lane(0, "x...x...x...x...");
+            s.apply_ascii_lane(5, "....x.......x...");
+            s.apply_ascii_lane(6, "..o...o...o...o.");
+            s.apply_ascii_lane(11, "x...x...x...x...");
             place_step_cell(seq, 1, 0,  12, 102);
             place_step_cell(seq, 1, 6,  13, 92);
             place_step_cell(seq, 1, 16, 14, 102);
@@ -61,13 +71,13 @@ const char* load_playground_preset(Studio& s, int idx) {
             place_step_cell(seq, 2, 18, 4, 92);
             place_step_cell(seq, 2, 26, 4, 92);
             return "Preset: House 122 (4 Tracks)";
-        case 2: // Boom-Bap 92: 16th-note swung pocket + Rimshot + Rhodes chops
+        case 2:
             s.set_bpm(92.0f);
             s.set_swing_pct(60.0f);
-            s.apply_ascii_lane(0, "x..x....x.x....x"); // 16th Kick
-            s.apply_ascii_lane(1, "....x.......x..."); // Snare
-            s.apply_ascii_lane(2, "x.o.x.oxx.o.x.ox"); // 16th Hats
-            s.apply_ascii_lane(7, ".......o.......o"); // Wood Rimshot (Track 3 Perc)
+            s.apply_ascii_lane(0, "x..x....x.x....x");
+            s.apply_ascii_lane(1, "....x.......x...");
+            s.apply_ascii_lane(2, "x.o.x.oxx.o.x.ox");
+            s.apply_ascii_lane(7, ".......o.......o");
             place_step_cell(seq, 1, 0,  12, 106);
             place_step_cell(seq, 1, 10, 13, 96);
             place_step_cell(seq, 1, 16, 14, 106);
@@ -76,16 +86,35 @@ const char* load_playground_preset(Studio& s, int idx) {
             place_step_cell(seq, 2, 10, 4, 94);
             place_step_cell(seq, 2, 16, 4, 102);
             return "Preset: Boom-Bap 92 (Swung)";
-        default: // Empty Canvas: instant wipe so you can build cleanly from scratch!
+        default:
             s.set_swing_pct(50.0f);
             return "Empty Canvas (Ready to Record)";
     }
+}
+
+void play_chop_pad_pg(Studio& s, int slice, uint8_t vel, int pad) {
+    int slot = 16;
+    if (!s.samples().is_loaded(slot)) {
+        s.trigger_slot_direct(12 + (slice & 3), vel, pad);
+        return;
+    }
+    const SampleBuffer& sb = s.samples().slot(slot);
+    uint32_t slen = sb.frames / 8u;
+    uint32_t sf = static_cast<uint32_t>(slice & 7) * slen;
+    uint32_t ef = ((slice & 7) == 7) ? sb.frames : (sf + slen);
+    sf = s.samples().find_zero_crossing(slot, sf, 64);
+    if (sf >= ef) sf = static_cast<uint32_t>(slice & 7) * slen;
+    s.dsp().trigger_raw(slot, static_cast<float>(clampi(vel, 24, 127)) / 127.0f,
+                        0.90f, 0.0f, 4, 2, 1.0f, sf, ef);
+    s.set_pad_flash(pad, 1.0f);
 }
 
 } // namespace
 
 void PlaygroundWidget::on_enter(WidgetContext& ctx) {
     ctx.state = WidgetState{};
+    ctx.state.chop_count = 8;
+    ctx.studio.set_recording(false);
     ctx.studio.reset_master_fx_neutral();
     ctx.studio.set_console_mode(ConsoleMode::Seq);
     if (!ctx.studio.has_recorded_notes()) {
@@ -99,21 +128,37 @@ void PlaygroundWidget::on_enter(WidgetContext& ctx) {
 void PlaygroundWidget::on_pad(WidgetContext& ctx, int pad, uint8_t velocity, bool pressed) {
     if (!pressed || pad < 0 || pad >= kNumPads) return;
     Studio& s = ctx.studio;
-
-    // Official Stock 1.4.0.8 SHIFT + Pad shortcuts!
-    if (s.shift_held()) {
-        if (pad == 0) {
-            // SHIFT+P1 Full Level handled in Studio::on_pad
-            return;
-        }
-        return;
-    }
+    if (s.shift_held()) return;
 
     if (s.console_mode() == ConsoleMode::Mute) {
         if (pad < kNumTracks) {
             s.toggle_track_mute(pad);
-        } else if (pad == 4) {
-            s.toggle_bed_mute();
+        }
+        return;
+    }
+
+    if (s.console_mode() == ConsoleMode::SixteenLevels) {
+        int slot = s.selected_pad();
+        float semi = static_cast<float>(kScale16Semis[pad]);
+        float vf = static_cast<float>(clampi(velocity, 24, 127)) / 127.0f;
+        bool use_bass_d = (slot == 4 && s.samples().is_loaded(17));
+        int src_slot = use_bass_d ? 17 : slot;
+        uint32_t sf = use_bass_d ? 0u : s.pad_param(slot).start_frame;
+        uint32_t ef = use_bass_d ? 0u : s.pad_param(slot).end_frame;
+        s.dsp().trigger_raw(src_slot, vf, s.pad_param(slot).level, 0.0f, 3,
+                            s.pad_param(slot).track_idx == 1 ? 2u : 1u,
+                            semitones_to_rate(semi), sf, ef);
+        s.set_pad_flash(pad, 1.0f);
+        ctx.state.last_lab_pad = pad;
+        return;
+    }
+
+    if (s.console_mode() == ConsoleMode::Chop) {
+        if (pad < 8) {
+            ctx.state.active_chop = pad;
+            play_chop_pad_pg(s, pad, velocity, pad);
+        } else {
+            s.trigger_kit_pad(pad - 8, velocity, true);
         }
         return;
     }
@@ -123,7 +168,6 @@ void PlaygroundWidget::on_pad(WidgetContext& ctx, int pad, uint8_t velocity, boo
         s.set_selected_pad(slot);
     }
 
-    // Hold ERASE + Pad wipes that pad across the sequence (with full Undo + no release double-erase!)
     if (s.erase_held()) {
         s.erase_pad_slot_all(slot);
         return;
@@ -137,6 +181,16 @@ void PlaygroundWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) {
     Studio& s = ctx.studio;
 
     if (btn == Button::B2) {
+        if (s.console_mode() == ConsoleMode::Sample) {
+            s.toggle_sample_page();
+            return;
+        }
+        if (s.console_mode() == ConsoleMode::KnobFx) {
+            s.reset_master_fx_neutral();
+            s.sync_knob_targets();
+            s.show_toast("Master FX Reset", 1.1f);
+            return;
+        }
         const char* msg = load_playground_preset(s, ctx.state.preset_idx);
         ctx.state.preset_idx = (ctx.state.preset_idx + 1) % 4;
         s.sync_knob_targets();
@@ -166,46 +220,48 @@ void PlaygroundWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) {
             s.show_toast("Recording over loop!", 1.3f);
         }
     } else if (btn == Button::Seq) {
-        s.set_console_mode(ConsoleMode::Seq);
+        if (s.console_mode() == ConsoleMode::Seq) {
+            // Tap SEQ again to cycle Sequences A -> B -> C -> D!
+            int next_sq = (s.active_seq_idx() + 1) % kNumSequences;
+            s.set_active_seq(next_sq);
+            char msg[32];
+            snprintf(msg, sizeof(msg), "Sequence %c active", 'A' + next_sq);
+            s.show_toast(msg, 1.2f);
+        } else {
+            s.set_console_mode(ConsoleMode::Seq);
+        }
     } else if (btn == Button::Sample) {
         s.set_console_mode(s.console_mode() == ConsoleMode::Sample ? ConsoleMode::Seq : ConsoleMode::Sample);
     } else if (btn == Button::Mute) {
         s.set_console_mode(s.console_mode() == ConsoleMode::Mute ? ConsoleMode::Seq : ConsoleMode::Mute);
-    } else if (btn == Button::WheelPush) {
-        if (s.console_mode() == ConsoleMode::Sample) {
-            s.toggle_sample_page();
-        } else {
-            s.open_view(ViewMode::WhyCard);
+    } else if (btn == Button::KnobFx) {
+        s.set_console_mode(s.console_mode() == ConsoleMode::KnobFx ? ConsoleMode::Seq : ConsoleMode::KnobFx);
+    } else if (btn == Button::SixteenLevels) {
+        s.set_console_mode(s.console_mode() == ConsoleMode::SixteenLevels ? ConsoleMode::Seq : ConsoleMode::SixteenLevels);
+        if (s.console_mode() == ConsoleMode::SixteenLevels) {
+            s.show_toast("16 Levels: D Minor Scale (Wheel = Pad)", 1.3f);
         }
+    } else if (btn == Button::Chop) {
+        s.set_console_mode(s.console_mode() == ConsoleMode::Chop ? ConsoleMode::Seq : ConsoleMode::Chop);
+    } else if (btn == Button::WheelPush) {
+        if (s.console_mode() == ConsoleMode::Sample) s.toggle_sample_page();
     } else if (btn == Button::TapTempo) {
         s.handle_tap_tempo();
     } else if (btn == Button::Minus || btn == Button::Plus) {
-        if (s.shift_held()) {
-            if (btn == Button::Minus) s.undo_last();
-            else s.redo_last();
-        } else {
-            s.step_edit_cursor(btn == Button::Plus ? 1 : -1);
-        }
+        s.step_edit_cursor(btn == Button::Plus ? 1 : -1);
     } else if (btn == Button::Erase) {
-        if (s.shift_held()) {
-            s.clear_active_sequence();
-            s.show_toast("Cleared all 4 tracks!", 1.2f);
-        } else {
-            int st = s.edit_cursor_active() ? s.edit_step() : s.current_step_seq();
-            s.erase_step_at(st);
-            char msg[36];
-            snprintf(msg, sizeof(msg), "Erased Step %d (SHIFT- Undo)", st + 1);
-            s.show_toast(msg, 1.1f);
-        }
+        int st = s.edit_cursor_active() ? s.edit_step() : s.current_step_seq();
+        s.erase_step_at(st);
+        char msg[36];
+        snprintf(msg, sizeof(msg), "Erased Step %d (SHIFT- Undo)", st + 1);
+        s.show_toast(msg, 1.1f);
     } else if (btn == Button::PadBank) {
         s.show_toast("Pad Bank A (16 pads active)", 1.1f);
     }
 }
 
 void PlaygroundWidget::on_param_changed(WidgetContext& ctx, KnobParam param, float norm) {
-    (void)ctx;
-    (void)param;
-    (void)norm;
+    (void)ctx; (void)param; (void)norm;
 }
 
 void PlaygroundWidget::on_encoder(WidgetContext& ctx, int delta) {
@@ -214,21 +270,131 @@ void PlaygroundWidget::on_encoder(WidgetContext& ctx, int delta) {
     if (s.console_mode() == ConsoleMode::TimeCorrect) {
         s.set_swing_pct(clampf(s.swing_pct() + static_cast<float>(dir), 50.0f, 68.0f));
         s.sync_knob_targets();
-    } else if (s.console_mode() == ConsoleMode::Sample) {
+    } else if (s.console_mode() == ConsoleMode::Sample || s.console_mode() == ConsoleMode::SixteenLevels) {
         s.set_selected_pad((s.selected_pad() + dir + kNumPads) % kNumPads);
+    } else if (s.console_mode() == ConsoleMode::Mute) {
+        int next_sq = (s.active_seq_idx() + dir + kNumSequences) % kNumSequences;
+        s.set_active_seq(next_sq);
+        char msg[32];
+        snprintf(msg, sizeof(msg), "Sequence %c active", 'A' + next_sq);
+        s.show_toast(msg, 1.1f);
     } else {
         s.set_bpm(clampf(s.bpm() + static_cast<float>(delta), 60.0f, 190.0f));
     }
 }
 
 void PlaygroundWidget::on_tick(WidgetContext& ctx, float dt) {
-    (void)ctx;
-    (void)dt;
+    (void)ctx; (void)dt;
 }
 
 void PlaygroundWidget::render_body(const WidgetContext& ctx, Canvas& c, const Palette& p, Rect body) const {
     const Studio& s = ctx.studio;
-    (void)ctx;
+
+    if (s.console_mode() == ConsoleMode::KnobFx) {
+        int y0 = body.y + 4;
+        int h = body.h - 8;
+        c.fill(8, y0, 304, h, p.card);
+        c.rect(8, y0, 304, h, p.border);
+        float lpf = s.dsp().master_lpf_norm();
+        float reso = s.dsp().master_reso_norm();
+        float fc_hz = 80.0f * powf(245.0f, clampf(lpf, 0.0f, 1.0f));
+        char hdr[48];
+        if (fc_hz >= 1000.0f) snprintf(hdr, sizeof(hdr), "KNOB FX  Cutoff %.1fkHz  Echo %d%%", fc_hz / 1000.0f,
+                                       static_cast<int>((s.master_dly() / 0.85f) * 100.0f + 0.5f));
+        else snprintf(hdr, sizeof(hdr), "KNOB FX  Cutoff %dHz  Echo %d%%", static_cast<int>(fc_hz + 0.5f),
+                      static_cast<int>((s.master_dly() / 0.85f) * 100.0f + 0.5f));
+        c.text(kFont11B, 14, y0 + 5, hdr, p.accent);
+
+        int px = 14, py = y0 + 24, pw = 292, ph = h - 42;
+        c.fill(px, py, pw, ph, p.inset);
+        c.rect(px, py, pw, ph, p.border);
+        int base_y = py + ph - 4;
+        int unity_y = py + (ph * 42) / 100;
+        c.fill(px + 1, unity_y, pw - 2, 1, p.border);
+
+        float eff_r = reso * clampf((0.99f - lpf) * 10.0f, 0.0f, 1.0f);
+        float q_val = 1.0f / clampf(1.85f - eff_r * 1.55f, 0.22f, 2.0f);
+        int prev_x = px + 2, prev_y = unity_y;
+        for (int i = 0; i < pw - 4; i += 2) {
+            float xn = static_cast<float>(i) / static_cast<float>(pw - 4);
+            float f = 30.0f * powf(20000.0f / 30.0f, xn);
+            float w = f / fc_hz;
+            float w2 = w * w;
+            float denom = sqrtf((1.0f - w2) * (1.0f - w2) + (w / q_val) * (w / q_val));
+            float db = 20.0f * log10f(1.0f / (denom > 0.08f ? denom : 0.08f));
+            int cy = clampi(unity_y - static_cast<int>(db * (static_cast<float>(ph - 10) / 42.0f)), py + 3, base_y);
+            int cx = px + 2 + i;
+            if (base_y > cy) c.fill_alpha(cx, cy, 2, base_y - cy, p.sky, 64);
+            if (i > 0) c.draw_line(prev_x, prev_y, cx, cy, p.accent, 2);
+            prev_x = cx; prev_y = cy;
+        }
+        c.text(kFont10, 14, y0 + h - 15, "K1 Cutoff | K2 Reso | K3 Echo  (B2: Reset FX)", p.ink_dim);
+        return;
+    }
+
+    if (s.console_mode() == ConsoleMode::SixteenLevels) {
+        int y0 = body.y + 4;
+        c.fill(8, y0, 304, body.h - 8, p.card);
+        c.rect(8, y0, 304, body.h - 8, p.border);
+        char hdr[48];
+        snprintf(hdr, sizeof(hdr), "16 LEVELS: %s (D Minor Scale)", s.pad_param(s.selected_pad()).name);
+        c.text(kFont11B, 14, y0 + 5, hdr, p.sky);
+        c.text(kFont10, 14, y0 + 21, "Red = Root (D)  |  Wheel switches source pad", p.ink_dim);
+
+        int gy = y0 + 38;
+        for (int r = 0; r < 4; ++r) {
+            for (int col_i = 0; col_i < 4; ++col_i) {
+                int pad_i = (3 - r) * 4 + col_i;
+                int x = 16 + col_i * 73;
+                int y = gy + r * 28;
+                bool is_root = (pad_i == 0 || pad_i == 7 || pad_i == 14);
+                bool fl = (s.pad_flash(pad_i) > 0.1f) || (pad_i == ctx.state.last_lab_pad);
+                uint32_t col = is_root ? p.accent : p.sky;
+                c.fill(x, y, 67, 23, fl ? col : p.inset);
+                c.rect(x, y, 67, 23, col);
+                char lb[14];
+                snprintf(lb, sizeof(lb), "P%d %+dst", pad_i + 1, kScale16Semis[pad_i]);
+                c.text_center(kFont10, x + 33, y + 5, lb, fl ? p.accent_ink : p.ink);
+            }
+        }
+        return;
+    }
+
+    if (s.console_mode() == ConsoleMode::Chop) {
+        int y0 = body.y + 4;
+        int act = clampi(ctx.state.active_chop, 0, 7);
+        c.fill(8, y0, 304, body.h - 8, p.card);
+        c.rect(8, y0, 304, body.h - 8, p.border);
+        char hdr[48];
+        snprintf(hdr, sizeof(hdr), "CHOP MODE: Soul Loop (8 Slices) - Chop %d", act + 1);
+        c.text(kFont11B, 14, y0 + 5, hdr, p.accent);
+
+        int wx = 14, wy = y0 + 24, ww = 292, wh = 82;
+        c.fill(wx, wy, ww, wh, p.inset);
+        c.rect(wx, wy, ww, wh, p.border);
+        int sw = ww / 8;
+        c.fill_alpha(wx + act * sw, wy + 1, sw, wh - 2, p.accent, 65);
+        int mid_y = wy + wh / 2;
+        c.fill(wx + 1, mid_y, ww - 2, 1, p.border);
+        if (s.samples().is_loaded(16) && s.samples().slot(16).peaks.valid) {
+            const WaveformPeaks& pk = s.samples().slot(16).peaks;
+            for (int px = 0; px < ww - 4; ++px) {
+                int bin = clampi((px * kPeakBins) / (ww - 4), 0, kPeakBins - 1);
+                int hi = (pk.max_val[bin] * 34) / 127;
+                int lo = (pk.min_val[bin] * 34) / 127;
+                int sl_i = clampi((px * 8) / (ww - 4), 0, 7);
+                c.fill(wx + 2 + px, mid_y - hi, 1, (hi - lo) + 1, sl_i == act ? p.accent : p.sky);
+            }
+        }
+        for (int i = 0; i < 8; ++i) {
+            if (i > 0) c.fill(wx + i * sw, wy + 1, 1, wh - 2, p.amber);
+            char sn[4];
+            snprintf(sn, sizeof(sn), "%d", i + 1);
+            c.text(kFont10, wx + i * sw + 3, wy + 2, sn, i == act ? p.ink : p.amber);
+        }
+        c.text(kFont10, 14, y0 + body.h - 24, "Pads 1-8 play Chops 1-8  |  Pads 9-16 play Kit", p.ink_dim);
+        return;
+    }
 
     if (s.console_mode() == ConsoleMode::TimeCorrect) {
         int y = body.y + 4;
@@ -268,7 +434,7 @@ void PlaygroundWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pa
         const PadParams& pm = s.pad_param(sp);
         int y = body.y + 2;
         char hdr[64];
-        snprintf(hdr, sizeof(hdr), "Sample: Pad %d %s (Page %d/2 - Push Wheel)", sp + 1, pm.name, s.sample_page() + 1);
+        snprintf(hdr, sizeof(hdr), "Sample: Pad %d %s (Pg %d/2)", sp + 1, pm.name, s.sample_page() + 1);
         c.text(kFont11B, 10, y + 2, hdr, p.ink);
 
         int wy = y + 20;
@@ -296,14 +462,16 @@ void PlaygroundWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pa
             c.fill(sx, wy + 1, 2, wh - 2, p.green);
             c.fill(ex, wy + 1, 2, wh - 2, p.accent);
         }
-        char meta[48];
-        snprintf(meta, sizeof(meta), "Mute Grp: %d   |   Wheel: Select Pad", pm.mute_group > 0 ? pm.mute_group : 0);
+        char meta[54];
+        snprintf(meta, sizeof(meta), "Mute Grp: %d  |  Wheel: Pad  |  B2: Page", pm.mute_group > 0 ? pm.mute_group : 0);
         c.text(kFont10, 12, wy + wh + 4, meta, p.ink_dim);
         return;
     }
 
     if (s.console_mode() == ConsoleMode::Mute) {
-        c.text(kFont11B, 10, body.y + 4, "Track Mute (Tap Pads 1 to 4)", p.ink);
+        char hdr[40];
+        snprintf(hdr, sizeof(hdr), "Track Mute - Seq %c (Pads 1 to 4)", 'A' + s.active_seq_idx());
+        c.text(kFont11B, 10, body.y + 4, hdr, p.ink);
         static const char* kNames[4] = {"P1 Drums", "P2 Chords", "P3 Bass", "P4 Perc"};
         for (int i = 0; i < 4; ++i) {
             int col = i % 2;
@@ -320,7 +488,7 @@ void PlaygroundWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pa
         return;
     }
 
-    // Default Playground Mode: Clean 4-Track Sequencer with Plain-English Track Names!
+    // Default Playground Mode: 4-Track Sequencer + Seq A/B/C/D pill!
     const SequenceData& seq = s.active_seq();
     const int sc = clampi(seq.step_count, 16, kSeqMaxSteps);
     int cur_st = s.is_playing() ? s.current_step_seq() : -1;
@@ -332,8 +500,8 @@ void PlaygroundWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pa
 
     int y0 = body.y + 2;
     char shdr[20];
-    snprintf(shdr, sizeof(shdr), "Step %d", focus_st + 1);
-    c.text(kFont10, 6, y0 + 2, shdr, s.edit_cursor_active() ? p.amber : p.ink_dim);
+    snprintf(shdr, sizeof(shdr), "S%c:%d", 'A' + s.active_seq_idx(), focus_st + 1);
+    c.text(kFont10, 6, y0 + 2, shdr, s.edit_cursor_active() ? p.amber : p.sky);
     for (int col = 0; col < 32; ++col) {
         int sx = 54 + col * 8;
         if ((col % 4) == 0) {
@@ -368,7 +536,6 @@ void PlaygroundWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pa
         }
     }
 
-    // Bottom hint / pocket meter inside Playground body (clean 2-tier layout, zero overlap!)
     int my = y0 + 117;
     c.fill(6, my, 308, 25, p.card);
     c.rect(6, my, 308, 25, p.border);
@@ -391,7 +558,7 @@ void PlaygroundWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pa
 
     int py = my + 27;
     if (py + 14 <= body.y + body.h) {
-        c.text(kFont10, 8, py, "Wheel: BPM  |  B2: Presets  |  SHIFT+ERASE: Clear", p.ink_dim);
+        c.text(kFont10, 8, py, "SEQ: A-D | KNOB FX | 16LVL | CHOP | B2: Preset", p.ink_dim);
     }
 }
 
@@ -401,20 +568,41 @@ void PlaygroundWidget::get_pad_leds(const WidgetContext& ctx, uint8_t out_rgb[kN
     float breath = 0.68f + 0.32f * sinf(s.time_sec() * 3.6f);
 
     if (s.console_mode() == ConsoleMode::Mute) {
+        // Strictly 4 track mute pads (fixes P2 #21 ghost Pad 5!)
         for (int t = 0; t < kNumTracks; ++t) {
             if (s.track_muted(t)) { out_rgb[t][0] = 85; out_rgb[t][1] = 12; out_rgb[t][2] = 12; }
             else { out_rgb[t][0] = 18; out_rgb[t][1] = 95; out_rgb[t][2] = 48; }
         }
-        if (s.bed_muted()) { out_rgb[4][0] = 85; out_rgb[4][1] = 12; out_rgb[4][2] = 12; }
-        else { out_rgb[4][0] = 28; out_rgb[4][1] = 75; out_rgb[4][2] = 100; }
+        return;
+    }
+
+    if (s.console_mode() == ConsoleMode::SixteenLevels) {
+        for (int p = 0; p < kNumPads; ++p) {
+            bool is_root = (p == 0 || p == 7 || p == 14);
+            Rgb base = is_root ? Rgb{122, 42, 26} : Rgb{30, 80, 122};
+            float fl = s.pad_flash(p);
+            out_rgb[p][0] = static_cast<uint8_t>(clampi(static_cast<int>(base.r * 0.72f + fl * 90), 0, 127));
+            out_rgb[p][1] = static_cast<uint8_t>(clampi(static_cast<int>(base.g * 0.72f + fl * 90), 0, 127));
+            out_rgb[p][2] = static_cast<uint8_t>(clampi(static_cast<int>(base.b * 0.72f + fl * 90), 0, 127));
+        }
+        return;
+    }
+
+    if (s.console_mode() == ConsoleMode::Chop) {
+        for (int p = 0; p < 8; ++p) {
+            bool act = (p == ctx.state.active_chop);
+            out_rgb[p][0] = act ? 124 : 30;
+            out_rgb[p][1] = act ? 52 : 78;
+            out_rgb[p][2] = act ? 24 : 118;
+        }
+        for (int p = 8; p < 16; ++p) {
+            out_rgb[p][0] = 36; out_rgb[p][1] = 32; out_rgb[p][2] = 28;
+        }
         return;
     }
 
     static const Rgb kRoleCol[4] = {
-        {118, 42, 26},  // Drums / Kick
-        {115, 76, 20},  // Snare / Clap
-        {34, 96, 66},   // Hats / Perc
-        {36, 78, 118},  // Chords / Melodic
+        {118, 42, 26}, {115, 76, 20}, {34, 96, 66}, {36, 78, 118},
     };
     for (int p = 0; p < kNumPads; ++p) {
         int slot = s.physical_to_kit_slot(p);
@@ -445,6 +633,9 @@ void PlaygroundWidget::get_button_leds(const WidgetContext& ctx, uint8_t out_btn
     out_btn[static_cast<int>(Button::Mute)] = (s.console_mode() == ConsoleMode::Mute) ? 255 : 55;
     out_btn[static_cast<int>(Button::Sample)] = (s.console_mode() == ConsoleMode::Sample) ? 255 : 55;
     out_btn[static_cast<int>(Button::Seq)] = (s.console_mode() == ConsoleMode::Seq) ? 180 : 55;
+    out_btn[static_cast<int>(Button::KnobFx)] = (s.console_mode() == ConsoleMode::KnobFx) ? 255 : 55;
+    out_btn[static_cast<int>(Button::SixteenLevels)] = (s.console_mode() == ConsoleMode::SixteenLevels) ? 255 : 55;
+    out_btn[static_cast<int>(Button::Chop)] = (s.console_mode() == ConsoleMode::Chop) ? 255 : 55;
     out_btn[static_cast<int>(Button::TapTempo)] = 50;
 }
 

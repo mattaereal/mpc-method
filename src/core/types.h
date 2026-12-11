@@ -17,8 +17,9 @@ constexpr int kNumSequences = 4;     // A, B, C, D
 constexpr int kSeqSteps2Bar = 32;
 constexpr int kSeqMaxSteps = 64;     // Up to 4 bars (16th-note resolution)
 constexpr int kPeakBins = 128;
-constexpr int kMaxLessons = 16;
-constexpr int kMaxUnits = 4;
+constexpr int kMaxLessons = 24;
+constexpr int kMaxUnits = 6;
+constexpr int kMaxCourses = 8;
 constexpr int kMaxStepLanes = 4;
 constexpr int kMaxPresets = 4;
 constexpr int kMaxUndo = 64;
@@ -73,28 +74,45 @@ enum class ViewMode : uint8_t {
     Topics = 2,      // Unit & Micro-Lesson picker + MPC Playground launcher
     GrooveCheck = 3, // Musician-grade Groove Map diagnostic
     Settings = 4,    // SHIFT + P16: Theme, Font Size, Layout, Click, Credits, Reset
-    PowerMenu = 5,   // Power button modal: Stay, Stock MPC, MP Selector, Reboot, Power Off
+    PowerMenu = 5,   // Power button modal: Stay, USB SD, Stock MPC, MP Selector, Reboot, Power Off
     BootSplash = 6,  // Animated Bayer 4x4 blooming lotus loader
     Welcome = 7,     // First-time introduction with "Never show again" option
+    UsbSdAccess = 8, // Safe in-OS USB Mass Storage SD Card Access screen
+};
+
+enum class UsbSdStatus : uint8_t {
+    Idle = 0,
+    Mounting = 1,
+    Active = 2,
+    Error = 3,
+    Reconnecting = 4,
 };
 
 enum class ConsoleMode : uint8_t {
-    Seq = 0,         // Playground 4-track pattern & pocket view
-    TimeCorrect = 1, // SHIFT + P14: K1 Quantize, K2 Shift, K3 Swing
-    Sample = 2,      // SAMPLE: 2-page 3-knob sample & pad parameter view
-    Mute = 3,        // MUTE: 5-tile track mute console
+    Seq = 0,           // Playground 4-track pattern & pocket view
+    TimeCorrect = 1,   // SHIFT + P14: K1 Quantize, K2 Shift, K3 Swing
+    Sample = 2,        // SAMPLE: 2-page 3-knob sample & pad parameter view
+    Mute = 3,          // MUTE: 4-tile track mute console
+    KnobFx = 4,        // KNOB FX: Live studio filter + space curve
+    SixteenLevels = 5, // 16 LEVELS: Scale-locked pitched instrument mode
+    Chop = 6,          // CHOP: 4/8-slice waveform chop pads
 };
 
 enum class WidgetKind : uint8_t {
-    PadLab = 0,      // Live pad exploration & live SEQ REC bridge
-    StepGrid = 1,    // 1-Beat-per-Row Ableton step grid (4/8/16 + visual Swing)
-    SoundShaper = 2, // Live visual curves/gauges (Tempo, Filter, Envelope, Space)
-    Playground = 3,  // Full progressive 4-track Akai MPC studio
+    PadLab = 0,       // Live pad exploration, live SEQ REC, scales, chords & chop flip
+    StepGrid = 1,     // 1-Beat-per-Row Ableton step grid (4/8/16 + visual Swing + Bass Lock)
+    SoundShaper = 2,  // Live visual curves/gauges (Tempo, Filter, Envelope, Space, Trim, PitchSync)
+    Playground = 3,   // Full progressive 4-track Akai MPC studio
+    CompareQuiz = 4,  // Blind A/B ear training checks (Groove, Tone, Space)
+    ArrangeSlots = 5, // Song structure (Sequences A/B) & live performance drop
 };
 
 enum class PadLabSub : uint8_t {
     MeetSounds = 0,    // 1.1: 4 glowing kit pads + live waveform & role card
     LiveRecBridge = 1, // 1.7: Live SEQ REC + Quantize Snap meter
+    ScalePads = 2,     // 3.1: D Minor Pentatonic / Dorian scale pads + mini keyboard
+    ChordBuilder = 3,  // 3.2: 1-note -> Triad -> 7th -> Dm9 Rhodes chord builder
+    ChopFlip = 4,      // 4.2: 4 or 8 slices of Soul Rhodes loop over live drums
 };
 
 enum class ShaperViz : uint8_t {
@@ -102,6 +120,8 @@ enum class ShaperViz : uint8_t {
     FilterCurve = 1,   // 2.1: 20Hz-20kHz SVF Cutoff + Resonance curve over PolyBLEP synth
     EnvelopeGraph = 2, // 2.2: Live Attack/Decay polygon + amplitude dot (Pluck vs Pad)
     SpaceTail = 3,     // 2.3: Dotted-8th ping-pong Echo bars + Plate Reverb room halo
+    WaveformTrim = 4,  // 4.1: Zoomed sample trim + Auto-Zero click safety audit
+    PitchSync = 5,     // 4.3: Vinyl-style pitch-to-BPM bar length lock
 };
 
 enum TopBadgeBits : uint16_t {
@@ -156,6 +176,8 @@ enum class GoalKind : uint8_t {
     PlaceSteps = 2,   // Place >= min_hits in target_lane (or exact target_step_mask)
     MoveParam = 3,    // Move primary parameter by >= min_delta
     RecordHits = 4,   // Record >= min_hits live notes (or interact with Quantize)
+    PassQuiz = 5,     // Pass CompareQuiz blind ear rounds
+    ArrangeDrop = 6,  // Build song sections or complete Mute -> Filter -> Drop
 };
 
 struct GoalSpec {
@@ -182,24 +204,27 @@ struct StepPreset {
 struct LessonSpec {
     char id[32];
     uint8_t unit_idx;
-    char code[8];        // "1.1" .. "2.3", "FREE"
+    char code[8];        // "1.1" .. "5.2", "FREE"
     char title[32];      // "Meet the Sounds"
     char prompt[96];     // Plain-English 1-2 line guidance
-    char why[320];       // Deeper Kindle explanation (opened on demand)
+    char why[448];       // Deeper Kindle explanation (opened on demand)
     WidgetKind widget;
     PadLabSub pad_lab_sub;
     ShaperViz shaper_viz;
     float default_bpm;
-    bool carry_pattern;     // Preserve active sequence when entering lesson
-    bool enable_chord_bed;  // Warm live-sequenced Rhodes + Bass backing
-    bool enable_synth_loop; // Unit 2 PolyBLEP synth chord / dub stab loop
+    bool carry_pattern;      // Preserve active sequence when entering lesson
+    bool enable_chord_bed;   // Warm live-sequenced Rhodes + Bass backing
+    bool enable_synth_loop;  // Unit 2 PolyBLEP synth chord / dub stab loop
+    bool bass_follow_chords; // Unit 3.3 Bass lane pitches harmonically to Rhodes chord root
+    uint8_t quiz_round_count; // CompareQuiz round count (default 3)
+    uint8_t arrange_mode;     // 0=Song Structure A/B, 1=Performance Drop
     ChromeSpec chrome;
     GoalSpec goal;
 
-    // PadLab config
+    // PadLab config (up to 8 pads for Scales & 8-slice Chops!)
     uint8_t lab_pad_count;
-    uint8_t lab_pads[4];
-    char lab_captions[4][26];
+    uint8_t lab_pads[8];
+    char lab_captions[8][26];
 
     // StepGrid config
     uint8_t grid_subdivision; // 4 (Col 0), 8 (Cols 0,2), 16 (All)
@@ -315,7 +340,13 @@ struct KnobPickup {
 struct CreditEntry {
     char file[32];
     char license[16];
-    char author[36];
+    char author[48];
+};
+
+struct CoursePackInfo {
+    char id[32];
+    char title[36];
+    char dir[256];
 };
 
 struct CourseData {
@@ -355,10 +386,11 @@ struct UserProfile {
     uint8_t layout;
     uint8_t free_studio;
     uint8_t metronome_on;
-    uint8_t font_size;       // 0=Normal, 1=Large (default), 2=XL
-    uint8_t intro_dismissed; // 0=Show Welcome intro on boot, 1=Never show again
-    uint16_t completed_mask; // Bitmask of completed micro-lessons 0..15
+    uint8_t font_size;        // 0=Normal, 1=Large (default), 2=XL
+    uint8_t intro_dismissed;  // 0=Show Welcome intro on boot, 1=Never show again
+    uint32_t completed_mask;  // Bitmask of completed micro-lessons 0..23
     uint8_t last_lesson;
+    char active_course[32];   // Active course folder id (e.g. "01-mpc-fundamentals")
 };
 
 } // namespace mm
