@@ -157,34 +157,42 @@ public:
         }
     }
 
+    // Smooth sub-pixel antialiased filled circle (zero jagged pixel perimeter!)
     void fill_circle(int cx, int cy, int r, uint32_t c) {
         if (r <= 0) { pixel(cx, cy, c); return; }
-        int r2 = r * r;
-        for (int dy = -r; dy <= r; ++dy) {
+        float rf = static_cast<float>(r);
+        for (int dy = -r - 1; dy <= r + 1; ++dy) {
             int yy = cy + dy;
             if (yy < 0 || yy >= kScreenH) continue;
-            for (int dx = -r; dx <= r; ++dx) {
-                if (dx * dx + dy * dy <= r2) {
-                    int xx = cx + dx;
-                    if (xx >= 0 && xx < kScreenW) fb_[yy * kScreenW + xx] = c;
-                }
+            uint32_t* row = fb_ + yy * kScreenW;
+            for (int dx = -r - 1; dx <= r + 1; ++dx) {
+                int xx = cx + dx;
+                if (xx < 0 || xx >= kScreenW) continue;
+                float d = sqrtf(static_cast<float>(dx * dx + dy * dy));
+                float cov = clampf((rf + 0.5f) - d, 0.0f, 1.0f);
+                if (cov >= 0.996f) row[xx] = c;
+                else if (cov > 0.004f) row[xx] = blend_pixel(row[xx], c, static_cast<uint8_t>(cov * 255.0f));
             }
         }
     }
 
+    // Smooth sub-pixel antialiased 1.6px circle ring
     void draw_circle(int cx, int cy, int r, uint32_t c) {
         if (r <= 0) { pixel(cx, cy, c); return; }
-        int r_out = r * r;
-        int r_in = (r > 1) ? ((r - 2) * (r - 2)) : 0;
-        for (int dy = -r; dy <= r; ++dy) {
+        float rf = static_cast<float>(r);
+        constexpr float kHalfThick = 0.85f;
+        for (int dy = -r - 2; dy <= r + 2; ++dy) {
             int yy = cy + dy;
             if (yy < 0 || yy >= kScreenH) continue;
-            for (int dx = -r; dx <= r; ++dx) {
-                int d2 = dx * dx + dy * dy;
-                if (d2 <= r_out && d2 >= r_in) {
-                    int xx = cx + dx;
-                    if (xx >= 0 && xx < kScreenW) fb_[yy * kScreenW + xx] = c;
-                }
+            uint32_t* row = fb_ + yy * kScreenW;
+            for (int dx = -r - 2; dx <= r + 2; ++dx) {
+                int xx = cx + dx;
+                if (xx < 0 || xx >= kScreenW) continue;
+                float d = sqrtf(static_cast<float>(dx * dx + dy * dy));
+                float dist_ring = fabsf_mm(d - rf);
+                float cov = clampf((kHalfThick + 0.5f) - dist_ring, 0.0f, 1.0f);
+                if (cov >= 0.996f) row[xx] = c;
+                else if (cov > 0.004f) row[xx] = blend_pixel(row[xx], c, static_cast<uint8_t>(cov * 255.0f));
             }
         }
     }

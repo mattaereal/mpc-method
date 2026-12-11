@@ -3,6 +3,7 @@
 // Strict zero-jargon rule: renders ONLY badges, knobs, and controls active in the current lesson.
 #include "ui_paper.h"
 #include "canvas.h"
+#include "lotus_sprite.h"
 #include "math_util.h"
 
 #include <stdio.h>
@@ -10,6 +11,33 @@
 namespace mm {
 
 namespace {
+
+constexpr uint8_t kBayer4x4[16] = {
+     0,  8,  2, 10,
+    12,  4, 14,  6,
+     3, 11,  1,  9,
+    15,  7, 13,  5,
+};
+
+void draw_lotus_sprite(Canvas& c, int ox, int oy, int scale, float reveal_0_1, int scan_y) {
+    int threshold = static_cast<int>(reveal_0_1 * 16.5f);
+    for (int y = 0; y < kLotusH; ++y) {
+        int sy = oy + y * scale;
+        bool is_scan = (scan_y >= 0 && sy >= scan_y - 2 && sy <= scan_y + 2);
+        for (int x = 0; x < kLotusW; ++x) {
+            int idx = y * kLotusW + x;
+            uint8_t b = kLotusNibbles[idx >> 1];
+            uint8_t ci = (idx & 1) ? ((b >> 4) & 0x0F) : (b & 0x0F);
+            if (ci == 0) continue;
+            uint8_t bayer = kBayer4x4[((y & 3) << 2) | (x & 3)];
+            if (bayer >= threshold) continue;
+            uint32_t col = kLotusPalette[ci];
+            if (is_scan) col = rgb32(255, 224, 218);
+            if (scale == 1) c.pixel(ox + x, sy, col);
+            else c.fill(ox + x * scale, sy, scale, scale, col);
+        }
+    }
+}
 
 void draw_softkeys(Canvas& c, const Palette& p,
                    const char* b1, const char* b2, const char* b3,
@@ -111,10 +139,8 @@ void draw_dynamic_knob_strip(Canvas& c, const Palette& p, const Studio& s, const
         c.rect(x, y, cw, 26, kp.hooked ? p.border : p.amber);
 
         char lbl[44];
-        if (n == 1 && ch.wheel_param == kb.param) {
-            snprintf(lbl, sizeof(lbl), "Knob 1 / Wheel: %s", kb.label);
-        } else if (k == 0 && ch.wheel_param == kb.param) {
-            snprintf(lbl, sizeof(lbl), "K1/Whl: %s", kb.label);
+        if (n == 1) {
+            snprintf(lbl, sizeof(lbl), "Knob 1: %s", kb.label);
         } else {
             snprintf(lbl, sizeof(lbl), "K%d: %s", k + 1, kb.label);
         }
@@ -310,7 +336,7 @@ void draw_settings_view(Canvas& c, const Palette& p, const Studio& s) {
     static const char* kFontLbl[3] = {"Normal (10px)", "Large (13px)", "XL Kindle (16px)"};
     const char* labels[8] = {
         "Theme", "Card Font Size", "Pad Posture", "Metronome Click",
-        "Audio Credits", "Clear Active Beat", "Reset Progress", "Open Playground"
+        "Audio Credits", "Clear Active Beat", "Reset Progress", "Intro On Boot"
     };
     const char* vals[8] = {
         s.theme() == UiTheme::StudioSlate ? "Dark Slate" : "Warm Paper",
@@ -320,7 +346,7 @@ void draw_settings_view(Canvas& c, const Palette& p, const Studio& s) {
         "View Licenses >",
         "Tap B3 to Clear",
         "Tap B3 Twice",
-        "Launch Studio >",
+        s.profile().intro_dismissed == 0 ? "Show" : "Skipped",
     };
 
     int cur = s.settings_cursor();
@@ -367,6 +393,88 @@ void draw_power_menu(Canvas& c, const Palette& p, const Studio& s) {
     draw_softkeys(c, p, "B1: Stay", "B2: Power Off", "B3: Select", false, true, false);
 }
 
+void draw_boot_splash(Canvas& c, const Palette& p, const Studio& s) {
+    float prog = s.boot_progress();
+    c.clear(rgb32(10, 12, 17));
+
+    // Subtle dark crimson matrix dots in background
+    for (int col = 0; col < 20; ++col) {
+        int x = 8 + col * 16;
+        int head = static_cast<int>(prog * 220.0f + col * 31.0f) % 240;
+        for (int k = 0; k < 4; ++k) {
+            int y = head - k * 12;
+            if (y < 4 || y > 218) continue;
+            c.fill(x, y, 2, 4, (k == 0) ? rgb32(118, 36, 30) : rgb32(36, 16, 20));
+        }
+    }
+
+    // Crisp 2x pixel-art blooming red Lotus (128x104) via Bayer 4x4 ordered dither!
+    float reveal = clampf(prog * 1.85f, 0.12f, 1.0f);
+    int scan_y = (prog > 0.30f && prog < 0.88f)
+        ? static_cast<int>(24.0f + ((prog - 0.30f) / 0.58f) * 108.0f) : -10;
+    draw_lotus_sprite(c, 96, 24, 2, reveal, scan_y);
+
+    if (scan_y >= 24 && scan_y <= 132) {
+        c.fill(64, scan_y, 192, 1, p.accent);
+        c.fill(96, scan_y + 1, 128, 1, p.amber);
+    }
+
+    c.text_center(kFont13, 160, 136, "MPC METHOD OS  v0.2.1", p.ink);
+    if (prog < 0.35f) {
+        c.text_center(kFont10, 160, 158, "Starting AC50 Display & Soft-Start Audio...", p.ink_dim);
+    } else if (prog < 0.78f) {
+        c.text_center(kFont10, 160, 158, "Loading 1977 Fender Rhodes & Studio Kit...", p.sky);
+    } else {
+        c.text_center(kFont10, 160, 158, "Ready! Tap any pad to skip", p.green);
+    }
+
+    // Terracotta progress bar
+    c.fill(44, 184, 232, 8, p.card);
+    c.rect(44, 184, 232, 8, p.accent);
+    c.fill(46, 186, clampi(static_cast<int>(228.0f * prog), 4, 228), 4, p.accent);
+}
+
+void draw_welcome_view(Canvas& c, const Palette& p, const Studio& s) {
+    c.fill(0, 0, kScreenW, 22, p.card);
+    c.fill(0, 22, kScreenW, 1, p.border);
+    c.text(kFont11B, 10, 4, "Welcome to MPC Method", p.accent);
+    c.text_right(kFont10, 312, 5, "v0.2.1", p.ink_dim);
+
+    // Mini 1x Lotus emblem + warm welcome card (y = 28..214)
+    c.fill(8, 28, 304, 186, p.card);
+    c.rect(8, 28, 304, 186, p.border);
+
+    draw_lotus_sprite(c, 16, 36, 1, 1.0f, -10); // Crisp 64x52 emblem!
+    c.text(kFont13, 90, 38, "Learn Beats & Sound", p.ink);
+    c.draw_wrapped(kFont10, 90, 58, 214, 96,
+                   "Step-by-step interactive lessons on your MPC. One concept at a time.",
+                   p.ink_dim, 0, 1);
+
+    c.fill(16, 98, 288, 1, p.border);
+
+    // 3 ultra-clear control rules so nothing feels mysterious!
+    c.fill(16, 108, 6, 6, p.accent);
+    c.text(kFont11B, 28, 104, "Pads", p.ink);
+    c.text(kFont10, 104, 105, "= Play sounds or toggle beat steps", p.ink_dim);
+
+    c.fill(16, 130, 6, 6, p.sky);
+    c.text(kFont11B, 28, 126, "Wheel", p.ink);
+    c.text(kFont10, 104, 127, "= Switch lanes / presets (Push: Why)", p.ink_dim);
+
+    c.fill(16, 152, 6, 6, p.amber);
+    c.text(kFont11B, 28, 148, "K1 - K3", p.ink);
+    c.text(kFont10, 104, 149, "= Live BPM, Swing, Filter & Space FX", p.ink_dim);
+
+    c.fill(16, 174, 288, 1, p.border);
+    c.text_center(kFont10, 160, 182, "B1 opens Topics & Playground   |   SHIFT+P16: Settings", p.ink_dim);
+    c.text_center(kFont10, 160, 197, "Press Power anytime to return to Stock MPC 1.4", p.ink_dim);
+
+    bool hide_next = (s.profile().intro_dismissed != 0);
+    draw_softkeys(c, p, "B1: Topics",
+                  hide_next ? "[x] Hide Intro" : "[ ] Hide Intro",
+                  "B3: Start 1.1 >", hide_next, true, false);
+}
+
 } // namespace
 
 void render_studio_frame(const Studio& s, uint32_t* fb_xrgb8888) {
@@ -376,6 +484,8 @@ void render_studio_frame(const Studio& s, uint32_t* fb_xrgb8888) {
     c.clear(p.bg);
 
     switch (s.view()) {
+        case ViewMode::BootSplash:  draw_boot_splash(c, p, s); return;
+        case ViewMode::Welcome:     draw_welcome_view(c, p, s); break;
         case ViewMode::Lesson:      draw_lesson_view(c, p, s); break;
         case ViewMode::WhyCard:     draw_why_card(c, p, s); break;
         case ViewMode::Topics:      draw_topics_view(c, p, s); break;

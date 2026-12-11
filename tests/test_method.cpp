@@ -211,6 +211,19 @@ int test_ableton_lessons_and_playground() {
     CHECK(st.samples().is_loaded(3));  // Real 1977 Fender Rhodes Dm9
 
     // -------------------------------------------------------------------------
+    // BootSplash (Lotus loader) -> Welcome ("Never show again") -> Lesson 1.1!
+    // -------------------------------------------------------------------------
+    CHECK(st.view() == mm::ViewMode::BootSplash);
+    for (int i = 0; i < 15; ++i) st.tick(0.05f);
+    mm::render_studio_frame(st, fb); // Renders blooming Lotus splash!
+    for (int i = 0; i < 25; ++i) st.tick(0.05f); // Boot completes (>1.65s) -> first-time Welcome screen!
+    CHECK(st.view() == mm::ViewMode::Welcome);
+    mm::render_studio_frame(st, fb);
+    st.on_button(mm::Button::B2, true); // Toggle "[x] Hide Intro"
+    CHECK(st.profile().intro_dismissed == 1);
+    st.on_button(mm::Button::B3, true); // Start 1.1!
+
+    // -------------------------------------------------------------------------
     // Lesson 1.1: Meet the Sounds — ZERO jargon, 0 knobs, dark unused buttons & pads!
     // -------------------------------------------------------------------------
     CHECK(st.view() == mm::ViewMode::Lesson);
@@ -312,17 +325,22 @@ int test_ableton_lessons_and_playground() {
     float b0 = st.bpm();
     st.on_button(mm::Button::B2, true); // First B2 -> 124 House!
     CHECK(st.bpm() >= 120.0f && st.bpm() != b0);
-    st.on_encoder(5); // +10 BPM immediately via Wheel!
-    CHECK(st.bpm() >= 130.0f);
+    st.on_encoder(1); // Wheel cycles genre speed preset (165 DnB)!
+    CHECK(st.bpm() >= 160.0f);
+    st.on_knob(mm::Knob::K1, 40); // K1 directly controls Tempo smoothly!
+    CHECK(st.bpm() < 120.0f);
     CHECK(st.widget_state().goal_met);
     mm::render_studio_frame(st, fb);
 
     // -------------------------------------------------------------------------
-    // Lesson 1.6: 16th Bounce & Swing (All 16 pads, Wheel dials Swing!)
+    // Lesson 1.6: 16th Bounce & Swing (Wheel switches lanes! K1 dials Swing!)
     // -------------------------------------------------------------------------
     st.on_button(mm::Button::B3, true); // Next -> 1.6
     CHECK(st.lesson_idx() == 5);
-    st.on_encoder(10); // Dial Swing from 50% -> 60%
+    int ln0 = st.widget_state().active_lane;
+    st.on_encoder(1); // Wheel MUST switch drum lane in 1.6 too!
+    CHECK(st.widget_state().active_lane != ln0);
+    st.on_knob(mm::Knob::K1, 80); // K1 dials Swing smoothly!
     CHECK(st.swing_pct() >= 58.0f);
     CHECK(st.widget_state().goal_met);
     mm::render_studio_frame(st, fb);
@@ -347,20 +365,22 @@ int test_ableton_lessons_and_playground() {
     mm::render_studio_frame(st, fb);
 
     // -------------------------------------------------------------------------
-    // Unit 2: Shape Sound (2.1 Filter, 2.2 Envelope, 2.3 Space Reverb & Echo)
+    // Unit 2: Shape Sound (2.1 Filter, 2.2 Envelope, 2.3 Space — K1/K2 knobs, Wheel=Presets!)
     // -------------------------------------------------------------------------
     st.on_button(mm::Button::B3, true); // 2.1 Low-Pass Filter
     CHECK(st.lesson_idx() == 7);
-    st.on_encoder(-10); // Sweep Cutoff down!
-    CHECK(st.master_lpf() < 0.60f);
+    st.on_encoder(1); // Wheel switches Saw -> Square sound!
+    CHECK(st.widget_state().sound_source_idx == 1);
+    st.on_knob(mm::Knob::K1, 44); // K1 sweeps Cutoff down!
+    CHECK(st.master_lpf() < 0.50f);
     CHECK(st.widget_state().goal_met);
     st.tick(0.05f);
     mm::render_studio_frame(st, fb);
 
     st.on_button(mm::Button::B3, true); // 2.2 Attack & Decay Envelope
     CHECK(st.lesson_idx() == 8);
-    st.on_encoder(10); // Raise Attack!
-    CHECK(st.synth_attack_ms() > 100.0f);
+    st.on_knob(mm::Knob::K1, 90); // K1 raises Attack!
+    CHECK(st.synth_attack_ms() > 200.0f);
     CHECK(st.widget_state().goal_met);
     st.on_pad(0, 108, true);
     st.tick(0.05f);
@@ -368,17 +388,20 @@ int test_ableton_lessons_and_playground() {
 
     st.on_button(mm::Button::B3, true); // 2.3 Space: Reverb & Echo
     CHECK(st.lesson_idx() == 9);
-    st.on_encoder(8); // Raise Delay Echo!
+    st.on_knob(mm::Knob::K1, 95); // K1 raises Delay Echo!
     CHECK(st.widget_state().goal_met);
     st.tick(0.05f);
     mm::render_studio_frame(st, fb);
 
     // -------------------------------------------------------------------------
-    // MPC Playground (Full 4-Track Studio, Step Cursor ERASE, SHIFT+P14, .mpm & WAV!)
+    // MPC Playground (Visible 4-Track Presets, Step Cursor ERASE, SHIFT+P14, .mpm & WAV!)
     // -------------------------------------------------------------------------
     st.on_button(mm::Button::B3, true); // -> Lesson 10: MPC Playground
     CHECK(st.lesson_idx() == 10);
     CHECK(st.active_lesson().widget == mm::WidgetKind::Playground);
+    st.on_button(mm::Button::B2, true); // Load Neo-Soul 90 4-track visible preset!
+    CHECK(st.active_seq().tracks[1][0].pad_mask != 0); // Chords visibly populated in Track 1!
+    CHECK(st.active_seq().tracks[2][0].pad_mask != 0); // Bass visibly populated in Track 2!
 
     // Put a Kick on step 0 and Snare on step 4, verify Step Cursor ERASE deletes step 4 ONLY!
     st.set_playing(false);
@@ -469,6 +492,7 @@ int test_ableton_lessons_and_playground() {
     CHECK(pn > 10);
     CHECK(st2.load_profile_json(pbuf, pn));
     CHECK(st2.profile().completed_mask == st.profile().completed_mask);
+    CHECK(st2.profile().intro_dismissed == 1);
     CHECK(st2.theme() == mm::UiTheme::WarmPaper);
     CHECK(st2.font_size() == mm::FontSize::ExtraLarge);
 

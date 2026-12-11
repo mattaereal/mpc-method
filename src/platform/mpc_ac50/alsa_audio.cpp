@@ -114,8 +114,8 @@ bool AlsaAudio::start(DspEngine* dsp) {
     }
 
     unsigned int rate = kSampleRate;
-    snd_pcm_uframes_t period_frames = 128;
-    unsigned int periods = 3;
+    snd_pcm_uframes_t period_frames = 256;
+    unsigned int periods = 4;
     int dir = 0;
 
     bool ok = true;
@@ -143,6 +143,12 @@ bool AlsaAudio::start(DspEngine* dsp) {
     if (neg_p > 512) neg_p = 512;
     period_frames_ = neg_p;
 
+    // Pre-fill hardware DMA ring with pure digital silence BEFORE starting stream (prevents startup I2S pop!)
+    int32_t zeros[512 * 2] = {};
+    for (int p = 0; p < 4; ++p) {
+        (void)g_alsa.writei(pcm_, zeros, static_cast<snd_pcm_uframes_t>(period_frames_));
+    }
+
     running_.store(true, std::memory_order_release);
     if (pthread_create(&thread_, nullptr, &AlsaAudio::thread_entry, this) != 0) {
         running_.store(false, std::memory_order_release);
@@ -157,12 +163,18 @@ bool AlsaAudio::start(DspEngine* dsp) {
 }
 
 void AlsaAudio::stop() {
+    if (dsp_ && thread_started_) {
+        dsp_->request_fade_out();
+        usleep(40000); // Smooth 40ms fade to digital zero before closing I2S codec!
+    }
     running_.store(false, std::memory_order_release);
     if (thread_started_) {
         pthread_join(thread_, nullptr);
         thread_started_ = false;
     }
     if (pcm_) {
+        int32_t zeros[512 * 2] = {};
+        (void)g_alsa.writei(pcm_, zeros, static_cast<snd_pcm_uframes_t>(period_frames_));
         if (g_alsa.drop) g_alsa.drop(pcm_);
         if (g_alsa.hw_free) g_alsa.hw_free(pcm_);
         g_alsa.close(pcm_);
@@ -181,7 +193,13 @@ void* AlsaAudio::thread_entry(void* arg) {
 
 void AlsaAudio::run_loop() {
     const int block = period_frames_;
-    int32_t buf[512 * 2];
+    int32_t buf[512 * 2] = {};
+
+    // Hold pure digital silence for ~90ms while AC50 I2S codec & speaker amp bias cleanly
+    for (int warm = 0; warm < 16 && running_.load(std::memory_order_acquire); ++warm) {
+        snd_pcm_sframes_t r = g_alsa.writei(pcm_, buf, static_cast<snd_pcm_uframes_t>(block));
+        if (r == -EPIPE) g_alsa.prepare(pcm_);
+    }
 
     while (running_.load(std::memory_order_acquire)) {
         dsp_->render_s32_interleaved(buf, block);

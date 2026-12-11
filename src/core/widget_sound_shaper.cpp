@@ -43,6 +43,7 @@ void track_shaper_goal(WidgetContext& ctx, float norm) {
 
 void SoundShaperWidget::on_enter(WidgetContext& ctx) {
     ctx.state = WidgetState{};
+    ctx.state.preset_idx = -1; // Next B2 or Wheel +1 loads Preset 0!
     ctx.studio.set_recording(false);
     ctx.studio.reset_master_fx_neutral();
 
@@ -143,8 +144,8 @@ void SoundShaperWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) 
         ctx.studio.sync_knob_targets();
         track_shaper_goal(ctx, ctx.studio.get_param_norm(KnobParam::Bpm));
     } else if (btn == Button::B2 && l.shaper_preset_count > 0) {
-        int pi = ctx.state.preset_idx % l.shaper_preset_count;
         ctx.state.preset_idx = (ctx.state.preset_idx + 1) % l.shaper_preset_count;
+        int pi = ctx.state.preset_idx;
 
         if (l.shaper_viz == ShaperViz::TempoGauge) {
             ctx.studio.apply_param_norm(KnobParam::Bpm, l.shaper_preset_p1[pi]);
@@ -192,17 +193,54 @@ void SoundShaperWidget::on_param_changed(WidgetContext& ctx, KnobParam param, fl
 }
 
 void SoundShaperWidget::on_encoder(WidgetContext& ctx, int delta) {
-    KnobParam wp = ctx.lesson.chrome.wheel_param;
-    if (wp == KnobParam::None) return;
+    // Dedicated Data Wheel job in SoundShaper: browse Presets / Sounds (NEVER duplicates Knob 1!)
+    const LessonSpec& l = ctx.lesson;
+    if (l.shaper_preset_count == 0) return;
+    int dir = (delta > 0) ? 1 : -1;
+    if (l.shaper_viz == ShaperViz::FilterCurve) {
+        ctx.state.sound_source_idx = (ctx.state.sound_source_idx + dir + 3) % 3;
+        int pi = ctx.state.sound_source_idx;
+        if (!ctx.studio.is_playing()) {
+            ctx.studio.set_playing(true, false);
+            ctx.state.synth_loop_beat = 0.0f;
+            ctx.state.last_synth_trig = -1;
+        }
+        char msg[40];
+        snprintf(msg, sizeof(msg), "Sound: %s", l.shaper_preset_names[pi % l.shaper_preset_count]);
+        ctx.studio.show_toast(msg, 1.2f);
+        return;
+    }
 
-    if (wp == KnobParam::Bpm) {
-        ctx.studio.set_bpm(clampf(ctx.studio.bpm() + static_cast<float>(delta) * 2.0f, 60.0f, 175.0f));
+    if (ctx.state.preset_idx < 0) {
+        ctx.state.preset_idx = (dir > 0) ? 0 : (l.shaper_preset_count - 1);
     } else {
-        float cur = ctx.studio.get_param_norm(wp);
-        ctx.studio.apply_param_norm(wp, clampf(cur + static_cast<float>(delta) * 0.04f, 0.0f, 1.0f));
+        ctx.state.preset_idx = (ctx.state.preset_idx + dir + l.shaper_preset_count) % l.shaper_preset_count;
+    }
+    int pi = ctx.state.preset_idx;
+    if (l.shaper_viz == ShaperViz::TempoGauge) {
+        ctx.studio.apply_param_norm(KnobParam::Bpm, l.shaper_preset_p1[pi]);
+        if (!ctx.studio.is_playing()) ctx.studio.set_playing(true, false);
+        track_shaper_goal(ctx, ctx.studio.get_param_norm(KnobParam::Bpm));
+    } else if (l.shaper_viz == ShaperViz::EnvelopeGraph) {
+        ctx.studio.apply_param_norm(KnobParam::SynthAttack, l.shaper_preset_p1[pi]);
+        ctx.studio.apply_param_norm(KnobParam::SynthDecay, l.shaper_preset_p2[pi]);
+        ctx.studio.trigger_synth_chord(0, SynthWave::Saw, 0.92f, false, -1);
+        ctx.studio.set_pad_flash(0, 1.0f);
+        track_shaper_goal(ctx, l.shaper_preset_p1[pi]);
+    } else if (l.shaper_viz == ShaperViz::SpaceTail) {
+        ctx.studio.apply_param_norm(KnobParam::MasterDelay, l.shaper_preset_p1[pi]);
+        ctx.studio.apply_param_norm(KnobParam::MasterReverb, l.shaper_preset_p2[pi]);
+        if (!ctx.studio.is_playing()) {
+            ctx.studio.set_playing(true, false);
+            ctx.state.synth_loop_beat = 0.0f;
+            ctx.state.last_synth_trig = -1;
+        }
+        track_shaper_goal(ctx, l.shaper_preset_p1[pi]);
     }
     ctx.studio.sync_knob_targets();
-    on_param_changed(ctx, wp, ctx.studio.get_param_norm(wp));
+    char msg[40];
+    snprintf(msg, sizeof(msg), "Preset: %s", l.shaper_preset_names[pi]);
+    ctx.studio.show_toast(msg, 1.2f);
 }
 
 void SoundShaperWidget::on_tick(WidgetContext& ctx, float dt) {

@@ -151,7 +151,7 @@ void load_builtin_course(CourseData& out) {
         l.unit_idx = 0;
         str_copy(l.code, sizeof(l.code), "1.1");
         str_copy(l.title, sizeof(l.title), "Meet the Sounds");
-        str_copy(l.prompt, sizeof(l.prompt), "Tap the 4 glowing pads to hear your kit.");
+        str_copy(l.prompt, sizeof(l.prompt), "Tap the 4 glowing pads to hear your kit. Wheel inspects.");
         str_copy(l.why, sizeof(l.why),
                  "Almost every song starts with four roles: a deep Kick for low weight, a sharp Snare in the middle, a crisp Hi-Hat for fast motion, and a warm Chord for mood. Tap Pads 1 to 4 to feel how each sits in its own frequency space. Press B2 anytime to hear all four play together.");
         l.widget = WidgetKind::PadLab;
@@ -204,7 +204,7 @@ void load_builtin_course(CourseData& out) {
         l.unit_idx = 0;
         str_copy(l.code, sizeof(l.code), "1.3");
         str_copy(l.title, sizeof(l.title), "Backbeat Snare");
-        str_copy(l.prompt, sizeof(l.prompt), "Tap Rows 2 & 4 (left col) for Snare. Wheel switches lane.");
+        str_copy(l.prompt, sizeof(l.prompt), "Tap Rows 2 & 4 for Snare. Turn Wheel to switch lane.");
         str_copy(l.why, sizeof(l.why),
                  "Put a Kick on beats 1 and 3 and a Snare on beats 2 and 4. That push and pull is called the Backbeat, and it anchors rock, pop, funk, house, and hip-hop. Turn the Wheel or press Minus/Plus anytime to switch between editing Snare and Kick.");
         l.widget = WidgetKind::StepGrid;
@@ -234,7 +234,7 @@ void load_builtin_course(CourseData& out) {
         l.unit_idx = 0;
         str_copy(l.code, sizeof(l.code), "1.4");
         str_copy(l.title, sizeof(l.title), "Hi-Hats & Genres");
-        str_copy(l.prompt, sizeof(l.prompt), "Col 3 is '&' (half-beat). Paint 8th Hats or try B2 Genres!");
+        str_copy(l.prompt, sizeof(l.prompt), "Col 3 is '&' (half-beat). Wheel switches lane, B2 = Genres.");
         str_copy(l.why, sizeof(l.why),
                  "Splitting each beat in half gives you 8th notes: 1 & 2 & 3 & 4 &. Column 1 is the beat, and Column 3 is the '&' halfway between beats. Try B2 to switch between Boom-Bap, House, and We Will Rock You using the exact same 3 drums.");
         l.widget = WidgetKind::StepGrid;
@@ -265,9 +265,9 @@ void load_builtin_course(CourseData& out) {
         l.unit_idx = 0;
         str_copy(l.code, sizeof(l.code), "1.5");
         str_copy(l.title, sizeof(l.title), "Tempo (BPM)");
-        str_copy(l.prompt, sizeof(l.prompt), "BPM = Beats Per Minute (speed). Turn Wheel or Knob 1!");
+        str_copy(l.prompt, sizeof(l.prompt), "BPM = speed. Turn Knob 1 for BPM, Wheel for Genre Speed.");
         str_copy(l.why, sizeof(l.why),
-                 "BPM measures how fast the pulse moves in Beats Per Minute. The exact same drum pattern feels laid-back at 75 BPM (Lo-Fi), head-nodding at 90 BPM (Hip-Hop), danceable at 124 BPM (House), and intense at 165 BPM (Drum & Bass). You can also tap the TAP TEMPO button in rhythm.");
+                 "BPM measures how fast the pulse moves in Beats Per Minute. The exact same drum pattern feels laid-back at 75 BPM (Lo-Fi), head-nodding at 90 BPM (Hip-Hop), danceable at 124 BPM (House), and intense at 165 BPM (Drum & Bass). Turn Knob 1 smoothly for exact BPM, turn the Wheel to jump between genre speeds, or tap TAP TEMPO.");
         l.widget = WidgetKind::SoundShaper;
         l.shaper_viz = ShaperViz::TempoGauge;
         l.default_bpm = 90.0f;
@@ -275,7 +275,7 @@ void load_builtin_course(CourseData& out) {
         l.chrome.top_badges = kTopTitle | kTopTransport | kTopBpm;
         l.chrome.enabled_buttons = kTransportButtons | btn_bit(Button::TapTempo);
         add_knob(l.chrome, KnobParam::Bpm, "Tempo (BPM)");
-        l.chrome.wheel_param = KnobParam::Bpm;
+        l.chrome.wheel_param = KnobParam::None;
         set_softkeys(l.chrome, "B1: Topics", "B2: Speed", "B3: Next >");
         l.goal.kind = GoalKind::MoveParam;
         l.goal.min_delta = 0.08f; // ~10 BPM change
@@ -293,9 +293,9 @@ void load_builtin_course(CourseData& out) {
         l.unit_idx = 0;
         str_copy(l.code, sizeof(l.code), "1.6");
         str_copy(l.title, sizeof(l.title), "16th Bounce & Swing");
-        str_copy(l.prompt, sizeof(l.prompt), "Cols 2 & 4 are 'e' and 'a'. Turn K1/Wheel Swing to bounce!");
+        str_copy(l.prompt, sizeof(l.prompt), "Cols 2 & 4 are 'e' & 'a'. Knob 1 = Swing, Wheel = Lane!");
         str_copy(l.why, sizeof(l.why),
-                 "Splitting every beat into four gives 16th notes: 1 - e - & - a. Classic MPC Swing delays ONLY the 'e' and 'a' columns (Columns 2 and 4). At 50% the groove is straight and robotic. Dial Swing up to 58-64% and watch those columns pull back into classic head-nod bounce. Use Minus/Plus to switch drum lanes.");
+                 "Splitting every beat into four gives 16th notes: 1 - e - & - a. Classic MPC Swing delays ONLY the 'e' and 'a' columns (Columns 2 and 4). Turn Knob 1 up to 58-64% and watch those columns pull back into classic head-nod bounce. Turn the Wheel anytime to switch between Kick, Snare, and Hat lanes.");
         l.widget = WidgetKind::StepGrid;
         l.default_bpm = 92.0f;
         l.carry_pattern = false; // Seed an unmistakable 16th groove so Swing works immediately!
@@ -303,7 +303,7 @@ void load_builtin_course(CourseData& out) {
         l.chrome.top_badges = kTopTitle | kTopTransport | kTopBpm | kTopSwing;
         l.chrome.enabled_buttons = kTransportButtons | btn_bit(Button::Minus) | btn_bit(Button::Plus);
         add_knob(l.chrome, KnobParam::Swing, "MPC Swing");
-        l.chrome.wheel_param = KnobParam::Swing;
+        l.chrome.wheel_param = KnobParam::None;
         set_softkeys(l.chrome, "B1: Topics", "B2: Pattern", "B3: Next >");
         l.goal.kind = GoalKind::MoveParam;
         l.goal.min_delta = 0.28f; // Swing >= ~55%
@@ -326,9 +326,9 @@ void load_builtin_course(CourseData& out) {
         l.unit_idx = 0;
         str_copy(l.code, sizeof(l.code), "1.7");
         str_copy(l.title, sizeof(l.title), "Play It Live & Snap");
-        str_copy(l.prompt, sizeof(l.prompt), "Press SEQ REC to play Pads 1-4 live. K1/Wheel = Snap.");
+        str_copy(l.prompt, sizeof(l.prompt), "Press SEQ REC to play Pads 1-4. K1 = Snap, Wheel = Step.");
         str_copy(l.why, sizeof(l.why),
-                 "Now switch from clicking steps to playing live like a drummer! Pads 1 to 4 are Kick, Snare, Hat, and Rhodes again. Press SEQ REC to record over the warm backing loop. Quantize (Snap) pulls your hits toward the grid: OFF keeps raw human feel, 50% tightens gently, and 100% locks tight. Use Minus/Plus and ERASE to delete any step.");
+                 "Now switch from clicking steps to playing live like a drummer! Pads 1 to 4 are Kick, Snare, Hat, and Rhodes again. Press SEQ REC to record over the warm 2-bar loop. Turn Knob 1 for Snap (Quantize: OFF, 50%, 100%). Turn the Wheel (or -/+) to move the amber cursor across all 32 steps, then press ERASE to delete that step.");
         l.widget = WidgetKind::PadLab;
         l.pad_lab_sub = PadLabSub::LiveRecBridge;
         l.default_bpm = 90.0f;
@@ -338,7 +338,7 @@ void load_builtin_course(CourseData& out) {
         l.chrome.enabled_buttons = kTransportButtons | btn_bit(Button::SeqRecord) |
                                    btn_bit(Button::Erase) | btn_bit(Button::Minus) | btn_bit(Button::Plus);
         add_knob(l.chrome, KnobParam::Quantize, "Snap (Quantize)");
-        l.chrome.wheel_param = KnobParam::Quantize;
+        l.chrome.wheel_param = KnobParam::None;
         set_softkeys(l.chrome, "B1: Topics", "B2: Clear Beat", "B3: Next >");
         l.goal.kind = GoalKind::RecordHits;
         l.goal.min_hits = 4;
@@ -360,9 +360,9 @@ void load_builtin_course(CourseData& out) {
         l.unit_idx = 1;
         str_copy(l.code, sizeof(l.code), "2.1");
         str_copy(l.title, sizeof(l.title), "Low-Pass Filter");
-        str_copy(l.prompt, sizeof(l.prompt), "Low-Pass cuts high tones. Turn K1/Wheel Cutoff, K2 Reso.");
+        str_copy(l.prompt, sizeof(l.prompt), "Low-Pass cuts highs. K1 Cutoff, K2 Reso, Wheel = Sound.");
         str_copy(l.why, sizeof(l.why),
-                 "A Low-Pass Filter lets low frequencies pass and rolls off bright highs above the Cutoff point, creating that warm underwater club sound. Resonance boosts a sharp peak right at the Cutoff edge. Press B2 to switch between Saw Synth, Square Synth, and Rhodes, or tap Pads 1 to 4 to play chords.");
+                 "A Low-Pass Filter lets low frequencies pass and rolls off bright highs above the Cutoff point, creating that warm underwater club sound. Resonance boosts a sharp peak right at the Cutoff edge. Turn Knob 1 for Cutoff, Knob 2 for Resonance, and turn the Wheel (or B2) to switch between Saw, Square, and Rhodes.");
         l.widget = WidgetKind::SoundShaper;
         l.shaper_viz = ShaperViz::FilterCurve;
         l.default_bpm = 94.0f;
@@ -371,7 +371,7 @@ void load_builtin_course(CourseData& out) {
         l.chrome.enabled_buttons = kTransportButtons;
         add_knob(l.chrome, KnobParam::MasterLpf,  "Cutoff");
         add_knob(l.chrome, KnobParam::MasterReso, "Resonance");
-        l.chrome.wheel_param = KnobParam::MasterLpf;
+        l.chrome.wheel_param = KnobParam::None;
         set_softkeys(l.chrome, "B1: Topics", "B2: Sound", "B3: Next >");
         l.goal.kind = GoalKind::MoveParam;
         l.goal.min_delta = 0.25f;
@@ -389,9 +389,9 @@ void load_builtin_course(CourseData& out) {
         l.unit_idx = 1;
         str_copy(l.code, sizeof(l.code), "2.2");
         str_copy(l.title, sizeof(l.title), "Attack & Decay");
-        str_copy(l.prompt, sizeof(l.prompt), "Attack = fade in. Decay = fade out. Shape Pluck vs Pad!");
+        str_copy(l.prompt, sizeof(l.prompt), "K1 Attack, K2 Decay shape the wave. Wheel = Preset!");
         str_copy(l.why, sizeof(l.why),
-                 "An Envelope shapes how loud a sound is over time. Short Attack + short Decay turns a continuous synth wave into a punchy funk pluck. Slow Attack + long Decay turns the exact same sound into a floating cinematic pad. Tap Pads 1 to 4 or press B2 to compare presets.");
+                 "An Envelope shapes how loud a sound is over time. Short Attack + short Decay turns a synth wave into a punchy funk pluck. Slow Attack + long Decay turns the exact same sound into a floating cinematic pad. Turn Knob 1 for Attack, Knob 2 for Decay, and turn the Wheel (or B2) to compare presets.");
         l.widget = WidgetKind::SoundShaper;
         l.shaper_viz = ShaperViz::EnvelopeGraph;
         l.default_bpm = 94.0f;
@@ -400,7 +400,7 @@ void load_builtin_course(CourseData& out) {
         l.chrome.enabled_buttons = kTransportButtons;
         add_knob(l.chrome, KnobParam::SynthAttack, "Attack");
         add_knob(l.chrome, KnobParam::SynthDecay,  "Decay");
-        l.chrome.wheel_param = KnobParam::SynthAttack;
+        l.chrome.wheel_param = KnobParam::None;
         set_softkeys(l.chrome, "B1: Topics", "B2: Preset", "B3: Next >");
         l.goal.kind = GoalKind::MoveParam;
         l.goal.min_delta = 0.22f;
@@ -418,9 +418,9 @@ void load_builtin_course(CourseData& out) {
         l.unit_idx = 1;
         str_copy(l.code, sizeof(l.code), "2.3");
         str_copy(l.title, sizeof(l.title), "Reverb & Echo");
-        str_copy(l.prompt, sizeof(l.prompt), "Echo repeats on the beat. Reverb adds room depth.");
+        str_copy(l.prompt, sizeof(l.prompt), "K1 Echo repeats on beat, K2 Reverb adds room. Wheel = Space.");
         str_copy(l.why, sizeof(l.why),
-                 "Dry sounds sit right in your face. Delay (Echo) bounces distinct rhythmic repeats between Left and Right speakers synced to your BPM. Reverb blends thousands of tiny reflections to put your chords and snare inside a real room or hall. Tap Pads 1 to 4 to hear tails ring out.");
+                 "Dry sounds sit right in your face. Delay (Echo) bounces rhythmic repeats between Left and Right speakers synced to your BPM. Reverb puts your chords and snare inside a real room or hall. Turn Knob 1 for Echo, Knob 2 for Reverb, and turn the Wheel (or B2) to switch Dry, Dub, and Hall presets.");
         l.widget = WidgetKind::SoundShaper;
         l.shaper_viz = ShaperViz::SpaceTail;
         l.default_bpm = 90.0f;
@@ -429,7 +429,7 @@ void load_builtin_course(CourseData& out) {
         l.chrome.enabled_buttons = kTransportButtons;
         add_knob(l.chrome, KnobParam::MasterDelay,  "Echo (Delay)");
         add_knob(l.chrome, KnobParam::MasterReverb, "Reverb (Room)");
-        l.chrome.wheel_param = KnobParam::MasterDelay;
+        l.chrome.wheel_param = KnobParam::None;
         set_softkeys(l.chrome, "B1: Topics", "B2: Space", "B3: Studio >");
         l.goal.kind = GoalKind::MoveParam;
         l.goal.min_delta = 0.22f;
@@ -455,7 +455,7 @@ void load_builtin_course(CourseData& out) {
         l.widget = WidgetKind::Playground;
         l.default_bpm = 90.0f;
         l.carry_pattern = true;
-        l.enable_chord_bed = true;
+        l.enable_chord_bed = false; // Every note in Playground is visibly drawn in the 4 tracks!
         l.chrome.top_badges = kTopTitle | kTopTransport | kTopBpm | kTopQuantize | kTopSwing;
         l.chrome.enabled_buttons = kTransportButtons |
                                    btn_bit(Button::SeqRecord) | btn_bit(Button::Erase) |
@@ -463,10 +463,10 @@ void load_builtin_course(CourseData& out) {
                                    btn_bit(Button::TapTempo) | btn_bit(Button::Seq) |
                                    btn_bit(Button::Sample) | btn_bit(Button::Mute) |
                                    btn_bit(Button::PadBank);
-        add_knob(l.chrome, KnobParam::Quantize, "Snap");
-        add_knob(l.chrome, KnobParam::BedLevel, "Backing");
-        add_knob(l.chrome, KnobParam::Swing,    "Swing");
-        set_softkeys(l.chrome, "B1: Topics", "B2: Bed On", "B3: Groove");
+        add_knob(l.chrome, KnobParam::Quantize,  "Snap");
+        add_knob(l.chrome, KnobParam::MasterLpf, "Filter");
+        add_knob(l.chrome, KnobParam::Swing,     "Swing");
+        set_softkeys(l.chrome, "B1: Topics", "B2: Preset", "B3: Groove");
         l.goal.kind = GoalKind::None;
     }
 }
@@ -537,6 +537,7 @@ bool parse_profile_json(const char* json, size_t len, UserProfile& out) {
     out.free_studio = 0;
     out.metronome_on = 1;
     out.font_size = static_cast<uint8_t>(FontSize::Large);
+    out.intro_dismissed = 0;
     out.completed_mask = 0;
     out.last_lesson = 0;
     if (!json || len < 2) return false;
@@ -548,6 +549,7 @@ bool parse_profile_json(const char* json, size_t len, UserProfile& out) {
     if (find_json_int(s.c_str(), "free_studio", v)) out.free_studio = (v != 0) ? 1 : 0;
     if (find_json_int(s.c_str(), "metronome_on", v)) out.metronome_on = (v != 0) ? 1 : 0;
     if (find_json_int(s.c_str(), "font_size", v)) out.font_size = static_cast<uint8_t>(clampi(v, 0, 2));
+    if (find_json_int(s.c_str(), "intro_dismissed", v)) out.intro_dismissed = (v != 0) ? 1 : 0;
     if (find_json_int(s.c_str(), "completed_mask", v)) out.completed_mask = static_cast<uint16_t>(v & 0xFFFF);
     else if (find_json_int(s.c_str(), "mastered_mask", v)) out.completed_mask = static_cast<uint16_t>(v & 0xFFFF);
     if (find_json_int(s.c_str(), "last_lesson", v)) out.last_lesson = static_cast<uint8_t>(clampi(v, 0, kMaxLessons - 1));
@@ -558,9 +560,9 @@ size_t serialize_profile_json(const UserProfile& p, char* out, size_t cap) {
     if (!out || cap == 0) return 0;
     int n = snprintf(out, cap,
                      "{\"theme\":%u,\"layout\":%u,\"free_studio\":%u,\"metronome_on\":%u,"
-                     "\"font_size\":%u,\"completed_mask\":%u,\"last_lesson\":%u}\n",
+                     "\"font_size\":%u,\"intro_dismissed\":%u,\"completed_mask\":%u,\"last_lesson\":%u}\n",
                      p.theme, p.layout, p.free_studio, p.metronome_on,
-                     p.font_size, p.completed_mask, p.last_lesson);
+                     p.font_size, p.intro_dismissed, p.completed_mask, p.last_lesson);
     return (n > 0 && static_cast<size_t>(n) < cap) ? static_cast<size_t>(n) : 0;
 }
 

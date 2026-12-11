@@ -43,6 +43,7 @@ void Studio::init() {
     profile_.free_studio = 0;
     profile_.metronome_on = 1;
     profile_.font_size = static_cast<uint8_t>(FontSize::Large);
+    profile_.intro_dismissed = 0;
     profile_.completed_mask = 0;
     profile_.last_lesson = 0;
 
@@ -94,7 +95,9 @@ void Studio::init() {
     last_tap_time_ = -10.0f;
     for (int k = 0; k < 3; ++k) {
         knob_pickups_[k] = {64, 0.5f, false};
+        knob_enter_raw_[k] = 64;
     }
+    boot_timer_ = 0.0f;
     undo_len_ = 0;
     redo_len_ = 0;
     last_hit_offset_ms_ = 0;
@@ -119,6 +122,8 @@ void Studio::init() {
     dsp_.set_master_volume(0.86f);
     push_master_fx();
     select_lesson(0);
+    view_ = ViewMode::BootSplash; // Start with blooming Lotus boot splash!
+    boot_timer_ = 0.0f;
 }
 
 bool Studio::load_course_from_dir(const char* course_dir) {
@@ -592,11 +597,11 @@ void Studio::active_chrome(ChromeSpec& out) const {
     out.knob_count = 0;
     if (console_mode_ == ConsoleMode::Seq) {
         out.knob_count = 3;
-        out.knobs[0] = {KnobParam::Quantize, "Snap"};
-        out.knobs[1] = {KnobParam::BedLevel, "Bed"};
-        out.knobs[2] = {KnobParam::Swing,    "Swing"};
+        out.knobs[0] = {KnobParam::Quantize,  "Snap"};
+        out.knobs[1] = {KnobParam::MasterLpf, "Filter"};
+        out.knobs[2] = {KnobParam::Swing,     "Swing"};
         str_copy(out.softkeys[0], sizeof(out.softkeys[0]), "B1: Topics");
-        str_copy(out.softkeys[1], sizeof(out.softkeys[1]), bed_muted_ ? "B2: Bed Off" : "B2: Bed On");
+        str_copy(out.softkeys[1], sizeof(out.softkeys[1]), "B2: Preset");
         str_copy(out.softkeys[2], sizeof(out.softkeys[2]), "B3: Groove");
     } else if (console_mode_ == ConsoleMode::TimeCorrect) {
         out.knob_count = 3;
@@ -604,7 +609,7 @@ void Studio::active_chrome(ChromeSpec& out) const {
         out.knobs[1] = {KnobParam::MicroShift, "Shift"};
         out.knobs[2] = {KnobParam::Swing,      "Swing"};
         str_copy(out.softkeys[0], sizeof(out.softkeys[0]), "B1: Seq");
-        str_copy(out.softkeys[1], sizeof(out.softkeys[1]), bed_muted_ ? "B2: Bed Off" : "B2: Bed On");
+        str_copy(out.softkeys[1], sizeof(out.softkeys[1]), "B2: Preset");
         str_copy(out.softkeys[2], sizeof(out.softkeys[2]), "B3: Groove");
     } else if (console_mode_ == ConsoleMode::Sample) {
         out.knob_count = 3;
@@ -623,7 +628,7 @@ void Studio::active_chrome(ChromeSpec& out) const {
     } else { // Mute
         out.knob_count = 0;
         str_copy(out.softkeys[0], sizeof(out.softkeys[0]), "B1: Seq");
-        str_copy(out.softkeys[1], sizeof(out.softkeys[1]), bed_muted_ ? "B2: Bed Off" : "B2: Bed On");
+        str_copy(out.softkeys[1], sizeof(out.softkeys[1]), "B2: Preset");
         str_copy(out.softkeys[2], sizeof(out.softkeys[2]), "B3: Groove");
     }
 }
@@ -823,6 +828,7 @@ void Studio::sync_knob_targets() {
     ChromeSpec ch;
     active_chrome(ch);
     for (int k = 0; k < 3; ++k) {
+        knob_enter_raw_[k] = knob_pickups_[k].raw_pos;
         if (k < ch.knob_count) {
             float v = get_param_norm(ch.knobs[k].param);
             knob_pickups_[k].param_val = v;
@@ -833,6 +839,11 @@ void Studio::sync_knob_targets() {
             knob_pickups_[k].hooked = true;
         }
     }
+}
+
+void Studio::finish_boot_splash() {
+    if (view_ != ViewMode::BootSplash) return;
+    view_ = (profile_.intro_dismissed == 0) ? ViewMode::Welcome : ViewMode::Lesson;
 }
 
 void Studio::select_lesson(uint8_t idx) {
@@ -977,8 +988,10 @@ void Studio::activate_settings_row(int dir) {
                 dsp_.trigger_click(true, 0.30f);
             }
             break;
-        case 7: // Jump straight to MPC Playground
-            select_lesson(static_cast<uint8_t>(course_.lesson_count - 1));
+        case 7: // Intro Screen On Boot (Show / Skipped)
+            profile_.intro_dismissed = (profile_.intro_dismissed == 0) ? 1 : 0;
+            profile_dirty_ = true;
+            dsp_.trigger_click(true, 0.26f);
             break;
         default:
             break;
@@ -995,6 +1008,17 @@ void Studio::on_pad(int pad, uint8_t velocity, bool pressed) {
             WidgetContext ctx{*this, active_lesson(), wstate_};
             active_widget_->on_pad(ctx, pad, velocity, false);
         }
+        return;
+    }
+
+    if (view_ == ViewMode::BootSplash) {
+        finish_boot_splash();
+        return;
+    }
+
+    if (view_ == ViewMode::Welcome) {
+        view_ = ViewMode::Lesson;
+        dsp_.trigger_click(true, 0.24f);
         return;
     }
 
@@ -1096,6 +1120,25 @@ void Studio::on_button(Button btn, bool pressed) {
             open_view(ViewMode::PowerMenu);
         }
         dsp_.trigger_click(true, 0.26f);
+        return;
+    }
+
+    if (view_ == ViewMode::BootSplash) {
+        finish_boot_splash();
+        return;
+    }
+
+    if (view_ == ViewMode::Welcome) {
+        if (btn == Button::B1) {
+            open_view(ViewMode::Topics);
+        } else if (btn == Button::B2) {
+            profile_.intro_dismissed = (profile_.intro_dismissed == 0) ? 1 : 0;
+            profile_dirty_ = true;
+            dsp_.trigger_click(true, 0.24f);
+        } else if (btn == Button::B3 || btn == Button::WheelPush || btn == Button::Play) {
+            view_ = ViewMode::Lesson;
+            dsp_.trigger_click(true, 0.24f);
+        }
         return;
     }
 
@@ -1240,7 +1283,9 @@ void Studio::on_knob(Knob knob, uint8_t val_0_127) {
         float prev_norm = static_cast<float>(prev_raw) / 127.0f;
         bool crossed = (prev_norm <= kp.param_val && norm >= kp.param_val) ||
                        (prev_norm >= kp.param_val && norm <= kp.param_val);
-        if (crossed || fabsf_mm(norm - kp.param_val) <= 0.045f) {
+        bool guided_twist = (active_lesson().widget != WidgetKind::Playground) &&
+                            (abs(static_cast<int>(val_0_127) - static_cast<int>(knob_enter_raw_[k_idx])) >= 3);
+        if (crossed || fabsf_mm(norm - kp.param_val) <= 0.045f || guided_twist) {
             kp.hooked = true;
         } else {
             return;
@@ -1338,6 +1383,14 @@ void Studio::trigger_bed_window(DspEngine& target_dsp, float prev_beat, float cu
 void Studio::tick(float dt) {
     dt = clampf(dt, 0.0005f, 0.05f);
     time_sec_ += dt;
+
+    if (view_ == ViewMode::BootSplash) {
+        boot_timer_ += dt;
+        if (boot_timer_ >= 1.65f) {
+            finish_boot_splash();
+        }
+        return;
+    }
 
     if (toast_timer_ > 0.0f) toast_timer_ = clampf(toast_timer_ - dt, 0.0f, 5.0f);
     if (last_hit_timer_ > 0.0f) last_hit_timer_ = clampf(last_hit_timer_ - dt, 0.0f, 3.0f);
@@ -1469,6 +1522,29 @@ void Studio::get_pad_leds_127(uint8_t out_rgb[kNumPads][3]) const {
     memset(out_rgb, 0, kNumPads * 3);
     if (view_ == ViewMode::PowerMenu) return;
 
+    if (view_ == ViewMode::BootSplash) {
+        float prog = boot_progress();
+        for (int p = 0; p < kNumPads; ++p) {
+            int row = p / 4;
+            float row_t = clampf(prog * 4.2f - static_cast<float>(row) * 0.7f, 0.0f, 1.0f);
+            out_rgb[p][0] = static_cast<uint8_t>(112.0f * row_t);
+            out_rgb[p][1] = static_cast<uint8_t>(22.0f * row_t);
+            out_rgb[p][2] = static_cast<uint8_t>(18.0f * row_t);
+        }
+        return;
+    }
+
+    if (view_ == ViewMode::Welcome) {
+        float b = 0.65f + 0.35f * sinf(time_sec_ * 3.0f);
+        static const Rgb kWel[4] = {{118, 42, 26}, {118, 80, 18}, {28, 102, 66}, {32, 82, 122}};
+        for (int i = 0; i < 4; ++i) {
+            out_rgb[i][0] = static_cast<uint8_t>(kWel[i].r * b);
+            out_rgb[i][1] = static_cast<uint8_t>(kWel[i].g * b);
+            out_rgb[i][2] = static_cast<uint8_t>(kWel[i].b * b);
+        }
+        return;
+    }
+
     float breath = 0.68f + 0.32f * sinf(time_sec_ * 3.6f);
     if (view_ == ViewMode::Topics) {
         for (int i = 0; i < course_.lesson_count && i < kNumPads; ++i) {
@@ -1511,9 +1587,13 @@ void Studio::get_button_leds(uint8_t out_btn[static_cast<int>(Button::Count)]) c
 bool Studio::load_profile_json(const char* json, size_t len) {
     UserProfile tmp;
     if (!parse_profile_json(json, len, tmp)) return false;
+    bool was_booting = (view_ == ViewMode::BootSplash);
     profile_ = tmp;
     if (profile_.last_lesson < course_.lesson_count) {
         select_lesson(profile_.last_lesson);
+    }
+    if (was_booting) {
+        view_ = ViewMode::BootSplash;
     }
     return true;
 }

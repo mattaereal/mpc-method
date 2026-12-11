@@ -143,6 +143,7 @@ public:
 
     void set_master_volume(float vol_0_1);
     void set_master_fx(float lpf_norm, float reso_norm, float hpf_norm, float rev_send, float dly_send, float bpm);
+    void request_fade_out() { fade_out_req_.store(true, std::memory_order_release); }
 
     // Audio render (call from ALSA thread OR offline renderer)
     void render_f32(float* out_l, float* out_r, int frames);
@@ -179,7 +180,9 @@ private:
     ClickVoice click_;
 
     float master_vol_ = 0.85f;
-    float sm_vol_ = 0.85f;
+    float sm_vol_ = 0.0f;
+    float io_fade_ = 0.0f;
+    std::atomic<bool> fade_out_req_{false};
 
     // Master FX targets & smoothed values
     float tgt_lpf_ = 1.0f;

@@ -74,6 +74,8 @@ enum class ViewMode : uint8_t {
     GrooveCheck = 3, // Musician-grade Groove Map diagnostic
     Settings = 4,    // SHIFT + P16: Theme, Font Size, Layout, Click, Credits, Reset
     PowerMenu = 5,   // Power button modal: Stay, Stock MPC, MP Selector, Reboot, Power Off
+    BootSplash = 6,  // Animated Bayer 4x4 blooming lotus loader
+    Welcome = 7,     // First-time introduction with "Never show again" option
 };
 
 enum class ConsoleMode : uint8_t {
@@ -354,6 +356,7 @@ struct UserProfile {
     uint8_t free_studio;
     uint8_t metronome_on;
     uint8_t font_size;       // 0=Normal, 1=Large (default), 2=XL
+    uint8_t intro_dismissed; // 0=Show Welcome intro on boot, 1=Never show again
     uint16_t completed_mask; // Bitmask of completed micro-lessons 0..15
     uint8_t last_lesson;
 };

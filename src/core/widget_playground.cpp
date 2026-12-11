@@ -9,10 +9,91 @@
 
 namespace mm {
 
+namespace {
+
+void place_step_cell(SequenceData& seq, int tr, int step, uint8_t slot, uint8_t vel) {
+    if (tr < 0 || tr >= kNumTracks || step < 0 || step >= kSeqMaxSteps) return;
+    StepCell& c = seq.tracks[tr][step];
+    c.pad_mask |= static_cast<uint16_t>(1u << (slot & 15));
+    c.vel = vel;
+    c.micro_ms = 0;
+}
+
+const char* load_playground_preset(Studio& s, int idx) {
+    s.clear_active_sequence();
+    SequenceData& seq = s.active_seq_mut();
+    seq.step_count = kSeqSteps2Bar;
+
+    switch (idx & 3) {
+        case 0: // Neo-Soul 90: ALL 4 tracks visibly populated (Drums, Rhodes Chords, 808 Bass, Shaker!)
+            s.set_bpm(90.0f);
+            s.set_swing_pct(56.0f);
+            s.apply_ascii_lane(0, "x.......x.x....."); // Kick
+            s.apply_ascii_lane(1, "....x.......x..."); // Snare
+            s.apply_ascii_lane(2, "x.o.x.o.x.o.x.o."); // Closed Hat
+            s.apply_ascii_lane(9, "..o...o...o...o."); // Soft Shaker (Track 3 Perc)
+            // Visible 2-bar Rhodes progression right in Track 1 (Chords): Dm9 -> G13 -> Cmaj9 -> A7alt!
+            place_step_cell(seq, 1, 0,  12, 108);
+            place_step_cell(seq, 1, 6,  12, 74);
+            place_step_cell(seq, 1, 8,  13, 104);
+            place_step_cell(seq, 1, 16, 14, 108);
+            place_step_cell(seq, 1, 22, 14, 74);
+            place_step_cell(seq, 1, 24, 15, 102);
+            // Visible 808 Sub foundation in Track 2 (Bass)!
+            place_step_cell(seq, 2, 0,  4, 104);
+            place_step_cell(seq, 2, 8,  4, 96);
+            place_step_cell(seq, 2, 16, 4, 104);
+            place_step_cell(seq, 2, 24, 4, 94);
+            return "Preset: Neo-Soul 90 (4 Tracks)";
+        case 1: // House 122: 4-on-floor + offbeat hats + Rhodes chord stabs + Ride
+            s.set_bpm(122.0f);
+            s.set_swing_pct(52.0f);
+            s.apply_ascii_lane(0, "x...x...x...x..."); // 4-on-floor Kick
+            s.apply_ascii_lane(5, "....x.......x..."); // Room Clap
+            s.apply_ascii_lane(6, "..o...o...o...o."); // Offbeat Open Hat
+            s.apply_ascii_lane(11, "x...x...x...x..."); // Jazz Ride (Track 3 Perc)
+            place_step_cell(seq, 1, 0,  12, 102);
+            place_step_cell(seq, 1, 6,  13, 92);
+            place_step_cell(seq, 1, 16, 14, 102);
+            place_step_cell(seq, 1, 22, 15, 92);
+            place_step_cell(seq, 2, 2,  4, 92);
+            place_step_cell(seq, 2, 10, 4, 92);
+            place_step_cell(seq, 2, 18, 4, 92);
+            place_step_cell(seq, 2, 26, 4, 92);
+            return "Preset: House 122 (4 Tracks)";
+        case 2: // Boom-Bap 92: 16th-note swung pocket + Rimshot + Rhodes chops
+            s.set_bpm(92.0f);
+            s.set_swing_pct(60.0f);
+            s.apply_ascii_lane(0, "x..x....x.x....x"); // 16th Kick
+            s.apply_ascii_lane(1, "....x.......x..."); // Snare
+            s.apply_ascii_lane(2, "x.o.x.oxx.o.x.ox"); // 16th Hats
+            s.apply_ascii_lane(7, ".......o.......o"); // Wood Rimshot (Track 3 Perc)
+            place_step_cell(seq, 1, 0,  12, 106);
+            place_step_cell(seq, 1, 10, 13, 96);
+            place_step_cell(seq, 1, 16, 14, 106);
+            place_step_cell(seq, 1, 26, 15, 96);
+            place_step_cell(seq, 2, 0,  4, 102);
+            place_step_cell(seq, 2, 10, 4, 94);
+            place_step_cell(seq, 2, 16, 4, 102);
+            return "Preset: Boom-Bap 92 (Swung)";
+        default: // Empty Canvas: instant wipe so you can build cleanly from scratch!
+            s.set_swing_pct(50.0f);
+            return "Empty Canvas (Ready to Record)";
+    }
+}
+
+} // namespace
+
 void PlaygroundWidget::on_enter(WidgetContext& ctx) {
     ctx.state = WidgetState{};
     ctx.studio.reset_master_fx_neutral();
     ctx.studio.set_console_mode(ConsoleMode::Seq);
+    if (!ctx.studio.has_recorded_notes()) {
+        load_playground_preset(ctx.studio, 0);
+        ctx.state.preset_idx = 1;
+    } else {
+        ctx.state.preset_idx = 0;
+    }
 }
 
 void PlaygroundWidget::on_pad(WidgetContext& ctx, int pad, uint8_t velocity, bool pressed) {
@@ -56,7 +137,13 @@ void PlaygroundWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) {
     Studio& s = ctx.studio;
 
     if (btn == Button::B2) {
-        s.toggle_bed_mute();
+        const char* msg = load_playground_preset(s, ctx.state.preset_idx);
+        ctx.state.preset_idx = (ctx.state.preset_idx + 1) % 4;
+        s.sync_knob_targets();
+        if (ctx.state.preset_idx != 0 && !s.is_playing()) {
+            s.set_playing(true, false);
+        }
+        s.show_toast(msg, 1.5f);
     } else if (btn == Button::B3) {
         s.run_groove_check();
     } else if (btn == Button::Play) {
@@ -100,11 +187,16 @@ void PlaygroundWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) {
             s.step_edit_cursor(btn == Button::Plus ? 1 : -1);
         }
     } else if (btn == Button::Erase) {
-        int st = s.edit_cursor_active() ? s.edit_step() : s.current_step_seq();
-        s.erase_step_at(st);
-        char msg[36];
-        snprintf(msg, sizeof(msg), "Erased Step %d (SHIFT- Undo)", st + 1);
-        s.show_toast(msg, 1.1f);
+        if (s.shift_held()) {
+            s.clear_active_sequence();
+            s.show_toast("Cleared all 4 tracks!", 1.2f);
+        } else {
+            int st = s.edit_cursor_active() ? s.edit_step() : s.current_step_seq();
+            s.erase_step_at(st);
+            char msg[36];
+            snprintf(msg, sizeof(msg), "Erased Step %d (SHIFT- Undo)", st + 1);
+            s.show_toast(msg, 1.1f);
+        }
     } else if (btn == Button::PadBank) {
         s.show_toast("Pad Bank A (16 pads active)", 1.1f);
     }
@@ -211,18 +303,18 @@ void PlaygroundWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pa
     }
 
     if (s.console_mode() == ConsoleMode::Mute) {
-        c.text(kFont11B, 10, body.y + 4, "Track Mute (Tap Pads 1 to 5)", p.ink);
-        static const char* kNames[5] = {"P1 Drums", "P2 Chords", "P3 Bass", "P4 Perc", "P5 Backing"};
-        for (int i = 0; i < 5; ++i) {
-            int col = i % 3;
-            int row = i / 3;
-            int x = 10 + col * 102;
+        c.text(kFont11B, 10, body.y + 4, "Track Mute (Tap Pads 1 to 4)", p.ink);
+        static const char* kNames[4] = {"P1 Drums", "P2 Chords", "P3 Bass", "P4 Perc"};
+        for (int i = 0; i < 4; ++i) {
+            int col = i % 2;
+            int row = i / 2;
+            int x = 14 + col * 148;
             int y = body.y + 26 + row * 68;
-            bool muted = (i < 4) ? s.track_muted(i) : s.bed_muted();
-            c.fill(x, y, 96, 56, muted ? p.inset : p.card);
-            c.rect(x, y, 96, 56, muted ? p.rec_red : p.green);
-            c.text_center(kFont11B, x + 48, y + 10, kNames[i], muted ? p.ink_dim : p.ink);
-            c.pill(kFont10, x + 16, y + 31, 64, 16, muted ? p.rec_red : p.green,
+            bool muted = s.track_muted(i);
+            c.fill(x, y, 140, 56, muted ? p.inset : p.card);
+            c.rect(x, y, 140, 56, muted ? p.rec_red : p.green);
+            c.text_center(kFont11B, x + 70, y + 10, kNames[i], muted ? p.ink_dim : p.ink);
+            c.pill(kFont10, x + 38, y + 31, 64, 16, muted ? p.rec_red : p.green,
                    muted ? p.rec_red : p.green, muted ? "MUTED" : "ACTIVE", p.accent_ink);
         }
         return;
@@ -266,7 +358,7 @@ void PlaygroundWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pa
             uint32_t cell_bg = is_ph ? p.card_hi : ((col % 4 == 0) ? p.card : p.inset);
             c.fill(sx, ry, 7, 21, cell_bg);
             if (is_ed) c.rect(sx, ry, 7, 21, p.amber);
-            else if (is_ph) c.rect(sx, ry, 7, 21, p.ink);
+            else if (is_ph) c.rect(sx, ry, 7, 21, p.sky);
 
             const StepCell& cell = seq.tracks[tr][step];
             if (cell.pad_mask != 0) {
@@ -299,7 +391,7 @@ void PlaygroundWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pa
 
     int py = my + 27;
     if (py + 14 <= body.y + body.h) {
-        c.text(kFont10, 8, py, "Wheel: BPM  |  SHIFT+P14: Swing  |  SHIFT+P16: Settings", p.ink_dim);
+        c.text(kFont10, 8, py, "Wheel: BPM  |  B2: Presets  |  SHIFT+ERASE: Clear", p.ink_dim);
     }
 }
 

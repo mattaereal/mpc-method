@@ -121,7 +121,7 @@ int main(int argc, char** argv) {
     }
     surface.open();
 
-    // Render immediate first frame so boot feels snappy while WAVs load!
+    // Render initial Lotus Boot Splash immediately so SD card WAV loading feels instant!
     mm::render_studio_frame(studio, fb);
     display.present_xrgb8888(fb);
 
@@ -139,6 +139,12 @@ int main(int argc, char** argv) {
     }
     if (project_path && project_path[0]) {
         studio.load_active_project(project_path);
+    }
+
+    // Drain initial AC50 hardware SysEx 0x42 pot report (MainVolume CC 19 & K1..K3) BEFORE opening ALSA!
+    for (int i = 0; i < 4; ++i) {
+        surface.poll(studio);
+        usleep(8000);
     }
 
     audio.start(&studio.dsp());

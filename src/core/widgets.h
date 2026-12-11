@@ -18,9 +18,10 @@ struct WidgetState {
     int preview_step = -1;
 
     int active_lane = 0;        // Currently edited drum lane 0..3 (StepGrid)
-    int preset_idx = 0;         // Active genre/example preset index (StepGrid / SoundShaper)
+    int preset_idx = 0;         // Active genre/example preset index (StepGrid / SoundShaper / Playground)
     int edits_made = 0;         // Count of user toggles/records in current lesson
     int live_hits_recorded = 0; // Live SEQ REC hits recorded in Lesson 1.7
+    float last_lane_audition = -10.0f; // Debounce timer so spinning Wheel never stutters audio!
 
     float param_start_val = 0.0f; // Initial value for MoveParam delta tracking
     float param_min_seen = 1.0f;

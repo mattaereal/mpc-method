@@ -156,10 +156,15 @@ void StepGridWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) {
             ctx.state.active_lane = (ctx.state.active_lane + dir + ctx.lesson.grid_lane_count) %
                                     ctx.lesson.grid_lane_count;
             uint8_t slot = ctx.lesson.grid_lanes[ctx.state.active_lane].pad_slot;
-            ctx.studio.trigger_slot_direct(slot, 108, -1);
+            if (!ctx.studio.is_playing() && (ctx.studio.time_sec() - ctx.state.last_lane_audition) > 0.20f) {
+                ctx.studio.trigger_slot_direct(slot, 92, -1);
+                ctx.state.last_lane_audition = ctx.studio.time_sec();
+            } else {
+                ctx.studio.dsp().trigger_click(false, 0.14f);
+            }
             char msg[36];
-            snprintf(msg, sizeof(msg), "Editing: %s", ctx.lesson.grid_lanes[ctx.state.active_lane].name);
-            ctx.studio.show_toast(msg, 1.1f);
+            snprintf(msg, sizeof(msg), "Lane: %s", ctx.lesson.grid_lanes[ctx.state.active_lane].name);
+            ctx.studio.show_toast(msg, 0.9f);
         }
     } else if (btn == Button::B2 && ctx.lesson.preset_count > 0) {
         const StepPreset& pr = ctx.lesson.presets[ctx.state.preset_idx % ctx.lesson.preset_count];
@@ -190,24 +195,22 @@ void StepGridWidget::on_param_changed(WidgetContext& ctx, KnobParam param, float
 }
 
 void StepGridWidget::on_encoder(WidgetContext& ctx, int delta) {
-    if (ctx.lesson.chrome.wheel_param == KnobParam::Swing) {
-        float sw = clampf(ctx.studio.swing_pct() + static_cast<float>(delta), 50.0f, 68.0f);
-        ctx.studio.set_swing_pct(sw);
-        ctx.studio.sync_knob_targets();
-        on_param_changed(ctx, KnobParam::Swing, ctx.studio.get_param_norm(KnobParam::Swing));
-        return;
-    }
-
-    // In multi-lane grid lessons without wheel Swing, Wheel switches active drum lane smoothly!
+    // Data Wheel ALWAYS selects the active drum lane across ALL StepGrid lessons (1.3, 1.4, AND 1.6!)
+    // Never stutters or retriggers your playing sequence when spinning quickly!
     if (ctx.lesson.grid_lane_count > 1) {
         int dir = (delta > 0) ? 1 : -1;
         ctx.state.active_lane = (ctx.state.active_lane + dir + ctx.lesson.grid_lane_count) %
                                 ctx.lesson.grid_lane_count;
         uint8_t slot = ctx.lesson.grid_lanes[ctx.state.active_lane].pad_slot;
-        ctx.studio.trigger_slot_direct(slot, 108, -1);
+        if (!ctx.studio.is_playing() && (ctx.studio.time_sec() - ctx.state.last_lane_audition) > 0.22f) {
+            ctx.studio.trigger_slot_direct(slot, 90, -1);
+            ctx.state.last_lane_audition = ctx.studio.time_sec();
+        } else {
+            ctx.studio.dsp().trigger_click(false, 0.14f);
+        }
         char msg[36];
-        snprintf(msg, sizeof(msg), "Editing: %s", ctx.lesson.grid_lanes[ctx.state.active_lane].name);
-        ctx.studio.show_toast(msg, 1.1f);
+        snprintf(msg, sizeof(msg), "Lane: %s", ctx.lesson.grid_lanes[ctx.state.active_lane].name);
+        ctx.studio.show_toast(msg, 0.9f);
     }
 }
 
@@ -254,16 +257,24 @@ void StepGridWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pale
         char hdr[4];
         if (subdiv <= 4) {
             snprintf(hdr, sizeof(hdr), "%d", vc + 1);
-            c.text_center(kFont11B, cx + cell_w / 2, gy + 3, hdr, p.ink);
+            c.text_center(kFont11B, cx + cell_w / 2, gy + 2, hdr, p.ink);
         } else if (subdiv <= 8) {
             if ((vc % 2) == 0) snprintf(hdr, sizeof(hdr), "%d", (vc / 2) + 1);
             else str_copy(hdr, sizeof(hdr), "&");
-            c.text_center(kFont10, cx + cell_w / 2, gy + 4, hdr, (vc % 2 == 0) ? p.ink : p.sky);
+            c.text_center(kFont10, cx + cell_w / 2, gy + 3, hdr, (vc % 2 == 0) ? p.ink : p.sky);
         } else {
             if ((vc % 4) == 0) snprintf(hdr, sizeof(hdr), "%d", (vc / 4) + 1);
             else str_copy(hdr, sizeof(hdr), kSub16[vc % 4]);
             uint32_t hcol = (vc % 4 == 0) ? p.ink : (is_odd16 ? p.amber : p.ink_dim);
-            c.text_center(kFont10, cx + cell_w / 2, gy + 4, hdr, hcol);
+            c.text_center(kFont10, cx + cell_w / 2, gy + 3, hdr, hcol);
+        }
+        // Bright Cyan Playhead Marker Bar right above the active column!
+        bool col_ph = (cur_st >= 0) &&
+                      ((subdiv <= 4 && (cur_st / 4) == vc) ||
+                       (subdiv == 8 && (cur_st / 2) == vc) ||
+                       (subdiv == 16 && cur_st == vc));
+        if (col_ph) {
+            c.fill(cx, gy + 16, cell_w, 3, p.sky);
         }
         (void)step;
     }
@@ -305,11 +316,16 @@ void StepGridWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pale
 
             uint32_t bg = on ? col : (is_ph ? p.card_hi : ((step % 4 == 0) ? p.card_hi : p.inset));
             c.fill(cx, ry, cell_w, row_h, bg);
-            if (is_ph) c.rect(cx, ry, cell_w, row_h, p.ink);
-            else if (on) c.rect(cx, ry, cell_w, row_h, col);
-            else if (active_ln && l.goal.kind == GoalKind::PlaceSteps &&
-                     l.goal.target_lane == ln && (l.goal.target_mask & (1u << step))) {
-                // Subtle ghost hint box on suggested beats (e.g. Snare 2 & 4!)
+            if (is_ph) {
+                // High-contrast double ring so playhead pops unmistakably on bright Yellow/Red/Green!
+                c.rect(cx, ry, cell_w, row_h, p.sky);
+                if (on && cell_w >= 6 && row_h >= 6) {
+                    c.rect(cx + 1, ry + 1, cell_w - 2, row_h - 2, p.bg);
+                }
+            } else if (on) {
+                c.rect(cx, ry, cell_w, row_h, col);
+            } else if (active_ln && l.goal.kind == GoalKind::PlaceSteps &&
+                       l.goal.target_lane == ln && (l.goal.target_mask & (1u << step))) {
                 c.rect(cx, ry, cell_w, row_h, p.amber);
             } else {
                 c.rect(cx, ry, cell_w, row_h, p.border);
@@ -346,13 +362,18 @@ void StepGridWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pale
             if (!allowed) {
                 c.fill(sx, sy, cell, cell, p.inset);
             } else {
-                uint32_t bg = on ? cur_col : (is_ph ? p.card_hi : p.inset);
+                uint32_t bg = on ? cur_col : (is_ph ? p.sky : p.inset);
                 c.fill(sx, sy, cell, cell, bg);
-                c.rect(sx, sy, cell, cell, is_ph ? p.ink : (on ? cur_col : p.border));
+                if (is_ph) {
+                    c.rect(sx, sy, cell, cell, p.ink);
+                    if (on) c.rect(sx + 1, sy + 1, cell - 2, cell - 2, p.bg);
+                } else {
+                    c.rect(sx, sy, cell, cell, on ? cur_col : p.border);
+                }
                 if (col_i == 0 && !on && cell >= 12) {
                     char bn[4];
                     snprintf(bn, sizeof(bn), "%d", r + 1);
-                    c.text_center(kFont10, sx + cell / 2, sy + 1, bn, p.ink_dim);
+                    c.text_center(kFont10, sx + cell / 2, sy + 1, bn, is_ph ? p.accent_ink : p.ink_dim);
                 }
             }
         }
@@ -362,13 +383,17 @@ void StepGridWidget::render_body(const WidgetContext& ctx, Canvas& c, const Pale
     str_copy(edit_lbl, sizeof(edit_lbl), cur_ld.name);
     if (strcmp(cur_ld.name, "Closed Hat") == 0) str_copy(edit_lbl, sizeof(edit_lbl), "Hat");
     if (l.grid_show_swing) {
-        char compact[20];
-        snprintf(compact, sizeof(compact), "%s (-/+)", edit_lbl);
+        char compact[22];
+        snprintf(compact, sizeof(compact), "< %s >", edit_lbl);
         c.text_center(kFont10, px0 + pw / 2, py0 + ph - 14, compact, cur_col);
+    } else if (lanes > 1) {
+        char compact[22];
+        snprintf(compact, sizeof(compact), "< %s >", edit_lbl);
+        c.text_center(kFont11B, px0 + pw / 2, my0 + 4 * (cell + gap) + 3, compact, cur_col);
+        c.text_center(kFont10, px0 + pw / 2, py0 + ph - 14, "Wheel: Lane", p.ink_dim);
     } else {
         c.text_center(kFont10, px0 + pw / 2, my0 + 4 * (cell + gap) + 4, edit_lbl, cur_col);
-        c.text_center(kFont10, px0 + pw / 2, py0 + ph - 14,
-                      lanes > 1 ? "Wheel: Lane" : "Col 1 = 1-4", p.ink_dim);
+        c.text_center(kFont10, px0 + pw / 2, py0 + ph - 14, "Col 1 = 1-4", p.ink_dim);
     }
 
     // Optional visual Swing shift strip directly below the grid (Lesson 1.6)
@@ -411,10 +436,13 @@ void StepGridWidget::get_pad_leds(const WidgetContext& ctx, uint8_t out_rgb[kNum
         bool odd_swing = l.grid_show_swing && ((st % 2) == 1);
 
         if (is_ph) {
-            // Crisp white sweep playhead!
-            out_rgb[pad][0] = on ? 127 : 72;
-            out_rgb[pad][1] = on ? 127 : 76;
-            out_rgb[pad][2] = on ? 127 : 86;
+            // Maximum contrast on physical RGB pads (complementary to Red Kick, Yellow Snare, AND Green Hat!):
+            // Electric Magenta/Violet on filled steps, vivid Electric Cyan on empty steps!
+            if (on) {
+                out_rgb[pad][0] = 122; out_rgb[pad][1] = 16; out_rgb[pad][2] = 127;
+            } else {
+                out_rgb[pad][0] = 0; out_rgb[pad][1] = 104; out_rgb[pad][2] = 127;
+            }
         } else if (on) {
             out_rgb[pad][0] = col.r;
             out_rgb[pad][1] = col.g;

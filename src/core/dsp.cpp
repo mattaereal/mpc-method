@@ -88,7 +88,9 @@ void DspEngine::init(const SampleStore* store) {
     click_ = ClickVoice{};
 
     master_vol_ = 0.85f;
-    sm_vol_ = 0.85f;
+    sm_vol_ = 0.0f;
+    io_fade_ = 0.0f;
+    fade_out_req_.store(false, std::memory_order_release);
     tgt_lpf_ = 1.0f; sm_lpf_ = 1.0f;
     tgt_reso_ = 0.14f; sm_reso_ = 0.14f;
     tgt_hpf_ = 0.0f; sm_hpf_ = 0.0f;
@@ -808,9 +810,20 @@ void DspEngine::render_f32(float* out_l, float* out_r, int frames) {
                 }
             }
 
+            // Smooth pop-free startup fade-in (50ms) and shutdown fade-out (25ms)
+            bool fading_out = fade_out_req_.load(std::memory_order_relaxed);
+            if (fading_out) {
+                io_fade_ -= (1.0f / 1102.0f);
+                if (io_fade_ < 0.0f) io_fade_ = 0.0f;
+            } else if (io_fade_ < 1.0f) {
+                io_fade_ += (1.0f / 2205.0f);
+                if (io_fade_ > 1.0f) io_fade_ = 1.0f;
+            }
+
             // Master volume + transparent 0.00% THD soft limiter
-            float fl = soft_limit(bus_l * sm_vol_);
-            float fr = soft_limit(bus_r * sm_vol_);
+            float out_gain = sm_vol_ * io_fade_;
+            float fl = soft_limit(bus_l * out_gain);
+            float fr = soft_limit(bus_r * out_gain);
             out_l[pos + n] = fl;
             out_r[pos + n] = fr;
             float pk = fabsf_mm(fl) > fabsf_mm(fr) ? fabsf_mm(fl) : fabsf_mm(fr);

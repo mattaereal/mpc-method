@@ -129,6 +129,7 @@ void PadLabWidget::on_button(WidgetContext& ctx, Button btn, bool pressed) {
             ctx.studio.set_recording(false);
             ctx.studio.show_toast("Live Record OFF (listening)", 1.2f);
         } else {
+            ctx.studio.set_edit_step(0, false); // Release step cursor so view tracks smoothly
             ctx.studio.set_recording(true);
             if (!ctx.studio.is_playing()) {
                 ctx.studio.set_playing(true, ctx.studio.count_in_on());
@@ -159,12 +160,14 @@ void PadLabWidget::on_param_changed(WidgetContext& ctx, KnobParam param, float n
 }
 
 void PadLabWidget::on_encoder(WidgetContext& ctx, int delta) {
-    if (ctx.lesson.chrome.wheel_param == KnobParam::Quantize) {
-        int q = static_cast<int>(ctx.studio.quant_strength()) + (delta > 0 ? 1 : -1);
-        q = clampi(q, 0, 2);
-        ctx.studio.set_quant_strength(static_cast<QuantizeStrength>(q));
-        ctx.studio.sync_knob_targets();
-        on_param_changed(ctx, KnobParam::Quantize, ctx.studio.get_param_norm(KnobParam::Quantize));
+    int dir = (delta > 0) ? 1 : -1;
+    if (ctx.lesson.pad_lab_sub == PadLabSub::MeetSounds) {
+        int count = clampi(ctx.lesson.lab_pad_count, 1, 4);
+        ctx.state.last_lab_pad = (ctx.state.last_lab_pad + dir + count) % count;
+        ctx.studio.dsp().trigger_click(false, 0.14f);
+    } else {
+        // In 1.7 LiveRecBridge, Wheel scrubs the Step Cursor across all 32 steps (never duplicates K1 Snap!)
+        ctx.studio.step_edit_cursor(dir);
     }
 }
 
@@ -266,66 +269,74 @@ void PadLabWidget::render_body(const WidgetContext& ctx, Canvas& c, const Palett
         return;
     }
 
-    // LiveRecBridge (1.7): Live step strip (shows active Bar 1/2 or Bar 2/2!) + Snap Pocket Meter + 4 pads
-    int y = body.y + 4;
+    // LiveRecBridge (1.7): Show ALL 32 steps simultaneously (Bar 1 + Bar 2) so playhead NEVER gets stuck!
+    int y = body.y + 3;
     const SequenceData& seq = s.active_seq();
-    int cur_st = s.is_playing() ? s.current_step_seq() : -1;
-    int focus_st = s.edit_cursor_active() ? s.edit_step() : (cur_st >= 0 ? cur_st : s.edit_step());
-    int bar_off = (focus_st >= 16) ? 16 : 0;
+    int cur_st = (s.is_playing() && s.song_beat() >= 0.0f) ? s.current_step_seq() : -1;
 
-    // 16-step live bar (y .. y+44)
-    c.fill(8, y, 304, 44, p.card);
-    c.rect(8, y, 304, 44, p.border);
-    char bhdr[52];
-    snprintf(bhdr, sizeof(bhdr), "Live Beat (Bar %d/2) - [-/+] Step, [ERASE] Delete", (bar_off / 16) + 1);
-    c.text(kFont10, 14, y + 3, bhdr, p.ink_dim);
-    for (int i = 0; i < 16; ++i) {
-        int st = bar_off + i;
-        int sx = 14 + i * 18;
-        int sy = y + 18;
-        bool is_ph = (st == cur_st);
-        bool is_ed = s.edit_cursor_active() && (st == s.edit_step());
-        c.fill(sx, sy, 16, 20, is_ph ? p.card_hi : ((i % 4 == 0) ? p.card_hi : p.inset));
-        if (is_ed) c.rect(sx, sy, 16, 20, p.amber);
-        else if (is_ph) c.rect(sx, sy, 16, 20, p.ink);
-
-        uint16_t mask = 0;
-        for (int tr = 0; tr < kNumTracks; ++tr) mask |= seq.tracks[tr][st].pad_mask;
-        if (mask & (1u << 0)) c.fill(sx + 2, sy + 13, 12, 5, p.accent);
-        if (mask & (1u << 1)) c.fill(sx + 2, sy + 7,  12, 5, p.amber);
-        if (mask & (1u << 2)) c.fill(sx + 2, sy + 2,  12, 4, p.green);
-        if (mask & (1u << 3)) c.fill(sx + 6, sy + 2,  4, 16, p.sky);
+    // 2-Bar 32-step live strip (y .. y+50)
+    c.fill(8, y, 304, 50, p.card);
+    c.rect(8, y, 304, 50, p.border);
+    char bhdr[56];
+    if (s.edit_cursor_active()) {
+        snprintf(bhdr, sizeof(bhdr), "Cursor: Step %d/32  (ERASE deletes here)", s.edit_step() + 1);
+        c.text(kFont10, 14, y + 1, bhdr, p.amber);
+    } else {
+        c.text(kFont10, 14, y + 1, "Your 2-Bar Live Beat  (Wheel: Step Cursor, ERASE: Del)", p.ink_dim);
     }
 
-    // Live Pocket Meter (y+48 .. y+76: labels cleanly on top, bar underneath!)
-    int my = y + 48;
-    c.fill(8, my, 304, 26, p.card);
-    c.rect(8, my, 304, 26, p.border);
+    for (int bar = 0; bar < 2; ++bar) {
+        int ry = y + 16 + bar * 16;
+        char bl[4];
+        snprintf(bl, sizeof(bl), "B%d", bar + 1);
+        c.text(kFont10, 12, ry + 1, bl, p.ink_dim);
+        for (int i = 0; i < 16; ++i) {
+            int st = bar * 16 + i;
+            int sx = 30 + i * 17;
+            bool is_ph = (st == cur_st);
+            bool is_ed = s.edit_cursor_active() && (st == s.edit_step());
+            c.fill(sx, ry, 15, 13, is_ph ? p.card_hi : ((i % 4 == 0) ? p.card_hi : p.inset));
+            if (is_ed) c.rect(sx, ry, 15, 13, p.amber);
+            else if (is_ph) c.rect(sx, ry, 15, 13, p.sky);
+
+            uint16_t mask = 0;
+            for (int tr = 0; tr < kNumTracks; ++tr) mask |= seq.tracks[tr][st].pad_mask;
+            if (mask & (1u << 0)) c.fill(sx + 2, ry + 8, 11, 3, p.accent);
+            if (mask & (1u << 1)) c.fill(sx + 2, ry + 5, 11, 3, p.amber);
+            if (mask & (1u << 2)) c.fill(sx + 2, ry + 2, 11, 2, p.green);
+            if (mask & (1u << 3)) c.fill(sx + 6, ry + 2, 3, 9, p.sky);
+        }
+    }
+
+    // Live Pocket Meter (y+53 .. y+78: labels cleanly on top, bar underneath!)
+    int my = y + 53;
+    c.fill(8, my, 304, 24, p.card);
+    c.rect(8, my, 304, 24, p.border);
     c.text(kFont10, 16, my + 1, "Early", p.ink_dim);
     c.text_center(kFont10, 160, my + 1, "On Beat", p.green);
     c.text_right(kFont10, 304, my + 1, "Late", p.ink_dim);
-    c.fill(24, my + 18, 272, 3, p.inset);
-    c.fill(159, my + 15, 2, 9, p.green);
+    c.fill(24, my + 17, 272, 3, p.inset);
+    c.fill(159, my + 14, 2, 8, p.green);
     if (s.last_hit_timer() > 0.0f) {
         float norm = clampf(static_cast<float>(s.last_hit_offset_ms()) / 40.0f, -1.0f, 1.0f);
         int mx = 160 + static_cast<int>(norm * 126.0f);
         uint32_t mc = (fabsf_mm(static_cast<float>(s.last_hit_offset_ms())) <= 15.0f) ? p.green
                     : (s.last_hit_offset_ms() < 0 ? p.amber : p.sky);
-        c.fill(mx - 4, my + 14, 8, 10, mc);
+        c.fill(mx - 4, my + 13, 8, 9, mc);
     }
 
-    // 4 bottom Pad Tiles (y+80 .. y+124)
-    int py = my + 30;
+    // 4 bottom Pad Tiles (y+81 .. y+121)
+    int py = my + 28;
     for (int i = 0; i < 4; ++i) {
         int px = 8 + i * 77;
         uint32_t col = role_col(p, i);
         bool fl = s.pad_flash(i) > 0.1f;
-        c.fill(px, py, 73, 42, fl ? col : p.card);
-        c.rect(px, py, 73, 42, col);
+        c.fill(px, py, 73, 40, fl ? col : p.card);
+        c.rect(px, py, 73, 40, col);
         char pnum[10];
         snprintf(pnum, sizeof(pnum), "Pad %d", i + 1);
         c.text_center(kFont10, px + 36, py + 4, pnum, fl ? p.accent_ink : col);
-        c.text_center(kFont11B, px + 36, py + 20, l.lab_captions[i], fl ? p.accent_ink : p.ink);
+        c.text_center(kFont11B, px + 36, py + 19, l.lab_captions[i], fl ? p.accent_ink : p.ink);
     }
 }
 

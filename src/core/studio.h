@@ -86,6 +86,8 @@ public:
     void advance_lesson();
     void mark_current_lesson_completed();
     void open_view(ViewMode v);
+    void finish_boot_splash();
+    float boot_progress() const { return clampf(boot_timer_ / 1.65f, 0.0f, 1.0f); }
     void run_groove_check();
 
     // State accessors for UI renderer, widgets & tests
@@ -247,8 +249,10 @@ private:
 
     // Knob Pickup soft-takeover for physical analog pots K1..K3
     KnobPickup knob_pickups_[3] = {};
+    uint8_t knob_enter_raw_[3] = {64, 64, 64};
     uint8_t fader_raw_ = 110;
     uint8_t main_vol_raw_ = 112;
+    float boot_timer_ = 0.0f;
 
     // Live Undo / Redo stacks
     UndoRecord undo_buf_[kMaxUndo] = {};
